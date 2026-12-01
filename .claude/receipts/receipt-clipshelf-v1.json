@@ -1,0 +1,15 @@
+{
+  "task_id": "clipshelf-v1",
+  "commit": "7b9b37e",
+  "timestamp": "2026-12-01T06:27:39Z",
+  "commands": [
+    {"cmd": "swift test (Swift 6.0.3, Linux)", "exit_code": 0, "result": "25 tests, 0 failures"},
+    {"cmd": "yaml/plist/json validation (python3)", "exit_code": 0}
+  ],
+  "reviewer": {
+    "round_1": "CHANGES_REQUESTED at 46f86b5",
+    "round_2": "APPROVED at f17ccd3",
+    "note": "Commit 7b9b37e applies the round-2 reviewer's two non-blocking suggestions (N1, N2) and was tested but not re-reviewed."
+  },
+  "not_verified": ["iOS compile under Xcode", "XcodeGen output", "on-device behaviour on iOS 27"]
+}
