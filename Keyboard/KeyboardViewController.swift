@@ -9,7 +9,13 @@ final class KeyboardViewController: UIInputViewController {
     private static let cellID = "clip"
     private static let panelHeight: CGFloat = 290
     private static let compactPanelHeight: CGFloat = 190
+    /// Characters read from each clip to build its heading and preview. Only
+    /// this much is ever shown in the keyboard, so the rest is never processed.
     private static let previewLength = 240
+    /// Characters of the first line shown as the heading.
+    private static let headingLength = 60
+    /// Characters of the following text shown as the preview line.
+    private static let previewShown = 80
     /// The keyboard only renders the most recent clips to stay inside its
     /// small memory budget; the app still shows the full history.
     private static let displayLimit = 60
@@ -19,14 +25,28 @@ final class KeyboardViewController: UIInputViewController {
     /// All disk reads and writes run here, never on the main thread, so the
     /// list stays scrollable while the history loads or saves.
     private let ioQueue = DispatchQueue(label: "app.clipshelf.keyboard.io", qos: .userInitiated)
-    private var rows: [ClipDigestEntry] = []
-    /// Display strings, built off the main thread so scrolling only assigns them.
-    private var views: [RowView] = []
-    private struct RowView: Equatable {
+
+    /// One titled group of rows, such as Favourites or Today. `indices` point into `Snapshot.entries`.
+    private struct ClipSection {
         let title: String
-        let subtitle: String
+        var indices: [Int]
+    }
+
+    /// What one row shows. Built on the background queue, so scrolling only assigns it.
+    private struct RowView {
+        let heading: String
+        let secondary: NSAttributedString
         let pinned: Bool
     }
+
+    /// Everything the table needs, built off the main thread.
+    private struct Snapshot {
+        var entries: [ClipDigestEntry] = []
+        var views: [RowView] = []
+        var sections: [ClipSection] = []
+    }
+
+    private var snapshot = Snapshot()
 
     private var pollTimer: Timer?
     private var deleteDelayTimer: Timer?
@@ -44,12 +64,6 @@ final class KeyboardViewController: UIInputViewController {
     private let deleteButton = UIButton(type: .system)
     private let returnButton = UIButton(type: .system)
 
-    private let relativeFormatter: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .short
-        return formatter
-    }()
-
     // MARK: Lifecycle
 
     override func viewDidLoad() {
@@ -66,11 +80,10 @@ final class KeyboardViewController: UIInputViewController {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             let digest = self.store.loadDigest()
-            let entries = Array(digest.items.prefix(Self.displayLimit))
-            let views = self.makeViews(entries)
+            let snap = self.makeSnapshot(Array(digest.items.prefix(Self.displayLimit)))
             DispatchQueue.main.async {
                 self.lastPolledChangeCount = digest.lastSeenChangeCount
-                self.showRows(entries, views)
+                self.showRows(snap)
                 self.startPolling()
                 self.captureIfNeeded()   // no-op unless a new copy appeared since
             }
@@ -132,9 +145,8 @@ final class KeyboardViewController: UIInputViewController {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             let result = self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
-            let next = result.digest(limit: Self.displayLimit).items
-            let views = self.makeViews(next)
-            DispatchQueue.main.async { self.showRows(next, views) }
+            let snap = self.makeSnapshot(result.digest(limit: Self.displayLimit).items)
+            DispatchQueue.main.async { self.showRows(snap) }
         }
     }
 
@@ -142,33 +154,76 @@ final class KeyboardViewController: UIInputViewController {
     private func mutate(_ body: @escaping (inout ClipHistory) -> Void) {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
-            let next = self.store.mutate(body).digest(limit: Self.displayLimit).items
-            let views = self.makeViews(next)
-            DispatchQueue.main.async { self.showRows(next, views) }
+            let snap = self.makeSnapshot(self.store.mutate(body).digest(limit: Self.displayLimit).items)
+            DispatchQueue.main.async { self.showRows(snap) }
         }
     }
 
-    /// Builds the row text. Runs on the background queue only, never on the main thread.
-    private func makeViews(_ entries: [ClipDigestEntry]) -> [RowView] {
-        let now = Date()
-        return entries.map { item in
-            // Cut to the visible length first, so cleanup never scans the whole clip.
-            let title = String(item.text.prefix(Self.previewLength))
+    /// Builds the row text and groups. Runs on the background queue only.
+    /// Pinned clips sort first upstream, so each group is one contiguous run.
+    private func makeSnapshot(_ entries: [ClipDigestEntry]) -> Snapshot {
+        let calendar = Calendar.current
+        let stamp = DateFormatter()
+        stamp.dateStyle = .medium
+        stamp.timeStyle = .short
+
+        let previewAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.preferredFont(forTextStyle: .footnote),
+            .foregroundColor: UIColor.secondaryLabel,
+        ]
+        let metaAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.preferredFont(forTextStyle: .caption2),
+            .foregroundColor: UIColor.tertiaryLabel,
+        ]
+
+        var snap = Snapshot(entries: entries)
+        for (index, item) in entries.enumerated() {
+            // Cut first, so cleanup never scans the whole clip.
+            let flat = String(item.text.prefix(Self.previewLength))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
                 .replacingOccurrences(of: "\n", with: " ")
+            let heading = flat.count > Self.headingLength
+                ? String(flat.prefix(Self.headingLength)) + "…"
+                : flat
+            let preview = flat.count > Self.headingLength
+                ? String(flat.dropFirst(Self.headingLength).prefix(Self.previewShown))
+                    .trimmingCharacters(in: .whitespaces)
+                : ""
+
             let kind = item.isURL ? "Link" : "Text"
-            let when = relativeFormatter.localizedString(for: item.createdAt, relativeTo: now)
-            return RowView(title: title, subtitle: "\(kind) · \(when)", pinned: item.pinned)
+            let meta = "\(kind) · \(stamp.string(from: item.createdAt))"
+            let secondary = NSMutableAttributedString()
+            if !preview.isEmpty {
+                secondary.append(NSAttributedString(string: preview + "\n", attributes: previewAttributes))
+            }
+            secondary.append(NSAttributedString(string: meta, attributes: metaAttributes))
+            snap.views.append(RowView(heading: heading, secondary: secondary, pinned: item.pinned))
+
+            let title: String
+            if item.pinned {
+                title = "Favourites"
+            } else if calendar.isDateInToday(item.createdAt) {
+                title = "Today"
+            } else if calendar.isDateInYesterday(item.createdAt) {
+                title = "Yesterday"
+            } else {
+                title = "Earlier"
+            }
+            if let last = snap.sections.last, last.title == title {
+                snap.sections[snap.sections.count - 1].indices.append(index)
+            } else {
+                snap.sections.append(ClipSection(title: title, indices: [index]))
+            }
         }
+        return snap
     }
 
-    /// Pinned items sort first upstream, so the display cap never hides a pin.
-    private func showRows(_ next: [ClipDigestEntry], _ nextViews: [RowView]) {
-        guard next != rows else { return }            // nothing changed: don't disturb the scroll
-        rows = next
-        views = nextViews
+    /// Applies a new list, but waits for scrolling to stop so the list never jumps under a finger.
+    private func showRows(_ next: Snapshot) {
+        guard next.entries != snapshot.entries else { return }   // nothing changed: don't disturb the scroll
+        snapshot = next
         if tableView.isDragging || tableView.isDecelerating {
-            pendingReload = true                      // apply once scrolling stops
+            pendingReload = true                                 // apply once scrolling stops
         } else {
             applyRows()
         }
@@ -177,7 +232,7 @@ final class KeyboardViewController: UIInputViewController {
     private func applyRows() {
         pendingReload = false
         tableView.reloadData()
-        tableView.backgroundView = rows.isEmpty ? emptyLabel : nil
+        tableView.backgroundView = snapshot.entries.isEmpty ? emptyLabel : nil
     }
 
     // MARK: Interface
@@ -200,8 +255,8 @@ final class KeyboardViewController: UIInputViewController {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.backgroundColor = .clear
-        tableView.rowHeight = 54
-        tableView.estimatedRowHeight = 54
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 64
         tableView.backgroundView = emptyLabel
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
 
@@ -306,23 +361,40 @@ final class KeyboardViewController: UIInputViewController {
 
 extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
+    /// Maps a table position (section, row) to an index into `snapshot.entries`.
+    private func index(at indexPath: IndexPath) -> Int? {
+        guard indexPath.section < snapshot.sections.count,
+              indexPath.row < snapshot.sections[indexPath.section].indices.count else { return nil }
+        return snapshot.sections[indexPath.section].indices[indexPath.row]
+    }
+
+    func numberOfSections(in tableView: UITableView) -> Int {
+        snapshot.sections.count
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        snapshot.sections[section].title
+    }
+
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        rows.count
+        snapshot.sections[section].indices.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellID, for: indexPath)
-        let view = views[indexPath.row]
+        guard let i = index(at: indexPath) else { return cell }
+        let view = snapshot.views[i]
 
         var content = cell.defaultContentConfiguration()
-        content.text = view.title
+        content.text = view.heading
         content.textProperties.numberOfLines = 1
         content.textProperties.font = .preferredFont(forTextStyle: .callout)
-        content.secondaryText = view.subtitle
-        content.secondaryTextProperties.color = .secondaryLabel
+        content.secondaryAttributedText = view.secondary
+        content.secondaryTextProperties.numberOfLines = 2
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
         if view.pinned {
-            content.image = UIImage(systemName: "pin.fill")
-            content.imageProperties.tintColor = .systemOrange
+            content.image = UIImage(systemName: "star.fill")
+            content.imageProperties.tintColor = .systemYellow
         }
         cell.contentConfiguration = content
         cell.backgroundColor = .clear
@@ -339,8 +411,8 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        guard indexPath.row < rows.count else { return }
-        let entry = rows[indexPath.row]
+        guard let i = index(at: indexPath) else { return }
+        let entry = snapshot.entries[i]
         guard entry.truncated else {
             textDocumentProxy.insertText(entry.text)
             return
@@ -355,20 +427,20 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView,
                    trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard indexPath.row < rows.count else { return nil }
-        let item = rows[indexPath.row]
+        guard let i = index(at: indexPath) else { return nil }
+        let item = snapshot.entries[i]
 
         let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in
             guard let self = self else { return done(false) }
             self.mutate { $0.remove(id: item.id) }
             done(true)
         }
-        let pin = UIContextualAction(style: .normal, title: item.pinned ? "Unpin" : "Pin") { [weak self] _, _, done in
+        let favourite = UIContextualAction(style: .normal, title: item.pinned ? "Unfavourite" : "Favourite") { [weak self] _, _, done in
             guard let self = self else { return done(false) }
             self.mutate { $0.togglePin(id: item.id) }
             done(true)
         }
-        pin.backgroundColor = .systemOrange
-        return UISwipeActionsConfiguration(actions: [delete, pin])
+        favourite.backgroundColor = .systemYellow
+        return UISwipeActionsConfiguration(actions: [delete, favourite])
     }
 }
