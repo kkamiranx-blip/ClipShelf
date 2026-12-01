@@ -138,6 +138,14 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(history.items[0].id, bID)
     }
 
+    func testLooksLikeURL() {
+        XCTAssertTrue(ClipItem(text: "https://example.com/x").looksLikeURL)
+        XCTAssertTrue(ClipItem(text: "  http://a.b  ").looksLikeURL)
+        XCTAssertFalse(ClipItem(text: "see https://example.com now").looksLikeURL)
+        XCTAssertFalse(ClipItem(text: "just text").looksLikeURL)
+        XCTAssertFalse(ClipItem(text: "ftp://a.b").looksLikeURL)
+    }
+
     func testSearch() {
         var history = ClipHistory()
         history.add("Hello World"); history.add("café menu"); history.add("other")

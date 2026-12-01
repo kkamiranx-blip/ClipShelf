@@ -23,6 +23,7 @@ final class KeyboardViewController: UIInputViewController {
     private var deleteRepeatTimer: Timer?
     private var lastPolledChangeCount: Int?
     private var heightConstraint: NSLayoutConstraint?
+    private var pendingReload = false
 
     private let bannerLabel = UILabel()
     private let emptyLabel = UILabel()
@@ -121,7 +122,18 @@ final class KeyboardViewController: UIInputViewController {
 
     private func show(_ history: ClipHistory) {
         // Pinned items sort first in `ordered`, so the cap never hides a pin.
-        rows = Array(history.ordered.prefix(Self.displayLimit))
+        let next = Array(history.ordered.prefix(Self.displayLimit))
+        guard next != rows else { return }            // nothing changed: don't disturb the scroll
+        rows = next
+        if tableView.isDragging || tableView.isDecelerating {
+            pendingReload = true                      // apply once scrolling stops
+        } else {
+            applyRows()
+        }
+    }
+
+    private func applyRows() {
+        pendingReload = false
         tableView.reloadData()
         tableView.backgroundView = rows.isEmpty ? emptyLabel : nil
     }
@@ -146,8 +158,8 @@ final class KeyboardViewController: UIInputViewController {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.backgroundColor = .clear
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 52
+        tableView.rowHeight = 54
+        tableView.estimatedRowHeight = 54
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
 
         styleKey(globeButton, symbol: "globe", label: "Next keyboard")
@@ -261,9 +273,11 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "\n", with: " ")
         content.text = String(flattened.prefix(Self.previewLength))
-        content.textProperties.numberOfLines = 2
+        content.textProperties.numberOfLines = 1
         content.textProperties.font = .preferredFont(forTextStyle: .callout)
-        content.secondaryText = relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date())
+        let kind = item.looksLikeURL ? "Link" : "Text"
+        let when = relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date())
+        content.secondaryText = "\(kind) · \(when)"
         content.secondaryTextProperties.color = .secondaryLabel
         if item.pinned {
             content.image = UIImage(systemName: "pin.fill")
@@ -272,6 +286,14 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
         cell.contentConfiguration = content
         cell.backgroundColor = .clear
         return cell
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate && pendingReload { applyRows() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        if pendingReload { applyRows() }
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

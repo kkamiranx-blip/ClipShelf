@@ -15,6 +15,15 @@ struct ClipItem: Codable, Identifiable, Equatable {
     }
 }
 
+extension ClipItem {
+    /// A single bare http(s) link, used to tag entries in the list.
+    var looksLikeURL: Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !t.contains(" "), !t.contains("\n") else { return false }
+        return t.hasPrefix("http://") || t.hasPrefix("https://")
+    }
+}
+
 /// The whole log plus its settings. Pure value type: no file or UI access,
 /// so every rule in here is covered by unit tests.
 ///

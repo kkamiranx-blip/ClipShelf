@@ -90,8 +90,10 @@ struct HistoryView: View {
                     if item.pinned {
                         Image(systemName: "pin.fill").foregroundStyle(.orange)
                     }
-                    Text(item.createdAt, format: .relative(presentation: .named))
-                    Text("· \(item.text.count) characters")
+                    Text(item.looksLikeURL ? "Link" : "Text")
+                    Text("·")
+                    Text(item.createdAt, format: .dateTime.month().day().hour().minute())
+                    Text("· \(item.text.count) chars")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
