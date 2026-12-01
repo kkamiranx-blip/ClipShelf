@@ -82,7 +82,11 @@ final class HistoryModel: ObservableObject {
     }
 
     func update(_ item: ClipItem, text: String) {
-        apply { $0.update(id: item.id, text: text) }
+        var accepted = false
+        apply { accepted = $0.update(id: item.id, text: text) }
+        if !accepted {
+            toast = "Couldn't save that edit. It may be too long."
+        }
     }
 
     func clearUnpinned() {

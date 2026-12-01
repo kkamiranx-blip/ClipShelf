@@ -2,11 +2,13 @@ import UIKit
 
 /// The ClipShelf keyboard: a panel of logged copies instead of letter keys.
 /// Tapping a row types that text at the cursor through the text document proxy,
-/// which is ordinary keyboard input and so never raises a paste prompt.
+/// which is ordinary keyboard input, so inserting never raises a paste prompt.
+/// (Reading the clipboard to log it is a separate matter: iOS may ask once.)
 final class KeyboardViewController: UIInputViewController {
 
     private static let cellID = "clip"
     private static let panelHeight: CGFloat = 290
+    private static let compactPanelHeight: CGFloat = 190
     private static let previewLength = 240
 
     private let location = SharedContainer.resolve()
@@ -64,6 +66,9 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillLayoutSubviews() {
         globeButton.isHidden = !needsInputModeSwitchKey
+        // iPhone in landscape has a compact height; a 290 pt panel would cover the text field.
+        heightConstraint?.constant = traitCollection.verticalSizeClass == .compact
+            ? Self.compactPanelHeight : Self.panelHeight
         super.viewWillLayoutSubviews()
     }
 
@@ -71,8 +76,12 @@ final class KeyboardViewController: UIInputViewController {
 
     private func startPolling() {
         pollTimer?.invalidate()
+        // Scheduled on the main run loop, so the block always runs on the main thread.
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            self?.captureIfNeeded()
+            MainActor.assumeIsolated {
+                guard let self = self else { return }
+                self.captureIfNeeded()
+            }
         }
     }
 
@@ -193,8 +202,19 @@ final class KeyboardViewController: UIInputViewController {
         textDocumentProxy.deleteBackward()
         stopDeleting()
         deleteDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-            self?.deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-                self?.textDocumentProxy.deleteBackward()
+            MainActor.assumeIsolated {
+                guard let self = self else { return }
+                self.startRepeatingDelete()
+            }
+        }
+    }
+
+    private func startRepeatingDelete() {
+        deleteRepeatTimer?.invalidate()
+        deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self = self else { return }
+                self.textDocumentProxy.deleteBackward()
             }
         }
     }

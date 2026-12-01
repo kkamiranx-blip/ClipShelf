@@ -40,6 +40,9 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     entitlements:
       path: App/ClipShelf.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.clipshelf.app
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app
@@ -69,6 +72,9 @@ targets:
             RequestsOpenAccess: true
     entitlements:
       path: Keyboard/ClipShelfKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.clipshelf.app
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app.keyboard

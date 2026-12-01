@@ -208,6 +208,20 @@ final class ClipStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: kept), Data("not json".utf8))
     }
 
+    func testReadFailureNeverOverwritesExistingLog() throws {
+        // A directory where the file should be: it exists but cannot be read as data.
+        let store = ClipStore(directory: directory)
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        let marker = store.fileURL.appendingPathComponent("marker")
+        try Data("keep".utf8).write(to: marker)
+
+        let result = store.mutate { $0.add("new clip") }
+
+        XCTAssertTrue(result.items.isEmpty)
+        XCTAssertNotNil(store.lastSaveError)
+        XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
+    }
+
     func testSaveFailureIsReported() {
         // A regular file where the parent directory should be makes the save fail.
         let blocker = directory!

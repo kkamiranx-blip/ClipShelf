@@ -38,12 +38,13 @@ so running it inside LiveContainer will not make the keyboard appear.
 
 1. Settings › General › Keyboard › Keyboards › Add New Keyboard › **ClipShelf**.
 2. Tap ClipShelf in that list › **Allow Full Access** (iOS requires this for clipboard reads).
-3. Settings › ClipShelf › Paste from Other Apps › **Allow**.
+3. Copy something, open the ClipShelf app once, and answer the paste prompt. Then Settings › ClipShelf › Paste from Other Apps › **Allow**. (That row may not exist until the app has asked once.)
+   The keyboard may also show an "Allow Paste" prompt the first time it logs; the same setting silences it.
 4. Optional: Shortcuts › Open App › ClipShelf, assigned to Back Tap, logs the clipboard with a double tap.
 
 ## Test status
 
-- `swift test` (23 tests on the storage logic): passing on Linux, Swift 6.0.3.
+- `swift test` (24 tests on the storage logic): passing on Linux, Swift 6.0.3.
 - The iOS build and on-device behaviour have **not** been run yet. First build on GitHub Actions is the compile check.
 
 ## Layout

@@ -21,12 +21,28 @@ final class ClipStore {
     /// Returns the saved log, or an empty one if there is no file yet.
     /// A file that will not decode is moved aside, never overwritten.
     func load() -> ClipHistory {
-        guard let data = try? Data(contentsOf: fileURL) else { return ClipHistory() }
+        read().history
+    }
+
+    /// `canOverwrite` is false when a file exists but could not be read just now
+    /// (locked device, I/O error). Saving then would replace the real log with
+    /// an empty one, so callers must not write.
+    private func read() -> (history: ClipHistory, canOverwrite: Bool) {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return (ClipHistory(), true)
+        }
+        let data: Data
         do {
-            return try JSONDecoder().decode(ClipHistory.self, from: data)
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            lastSaveError = error
+            return (ClipHistory(), false)
+        }
+        do {
+            return (try JSONDecoder().decode(ClipHistory.self, from: data), true)
         } catch {
             quarantineUnreadableFile()
-            return ClipHistory()
+            return (ClipHistory(), true)
         }
     }
 
@@ -47,9 +63,12 @@ final class ClipStore {
 
     /// Applies `body` to the latest saved log and writes it back if it changed.
     /// Returns the resulting log; check `lastSaveError` to learn whether it reached disk.
+    /// If the existing file cannot be read right now, nothing is changed or written.
     @discardableResult
     func mutate(_ body: (inout ClipHistory) -> Void) -> ClipHistory {
-        var history = load()
+        let current = read()
+        guard current.canOverwrite else { return current.history }
+        var history = current.history
         let before = history
         body(&history)
         if history != before {

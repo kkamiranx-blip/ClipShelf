@@ -34,7 +34,20 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build | tail -n 60
+            build 2>&1 | tee xcodebuild.log | tail -n 60
+
+      - name: Show compiler errors
+        if: failure()
+        run: |
+          grep -n -E "error:|warning: .*error in the Swift 6" xcodebuild.log | head -n 200 || true
+
+      - name: Keep the full build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+          if-no-files-found: ignore
 
       - name: Package the IPA
         run: |
@@ -43,6 +56,9 @@ jobs:
           APPEX="$APP/PlugIns/ClipShelfKeyboard.appex"
           test -d "$APP"
           test -d "$APPEX"
+          # XcodeGen rewrites the entitlements files; fail loudly if the App Group was lost.
+          grep -q group.com.clipshelf.app App/ClipShelf.entitlements
+          grep -q group.com.clipshelf.app Keyboard/ClipShelfKeyboard.entitlements
           rm -rf Payload ClipShelf.ipa
           mkdir Payload
           cp -R "$APP" Payload/
