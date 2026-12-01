@@ -41,7 +41,7 @@ so running it inside LiveContainer will not make the keyboard appear.
 2. Tap ClipShelf in that list › **Allow Full Access** (iOS requires this for clipboard reads).
 3. Copy something, open the ClipShelf app once, and answer the paste prompt. Then Settings › ClipShelf › Paste from Other Apps › **Allow**. (That row may not exist until the app has asked once.)
    The keyboard may also show an "Allow Paste" prompt the first time it logs; the same setting silences it.
-4. Optional: Shortcuts › Open App › ClipShelf, assigned to Back Tap, logs the clipboard with a double tap.
+4. Optional capture trigger: in Shortcuts, add the **Log Clipboard to ClipShelf** action (or just say it to Siri), and bind it to Back Tap (Settings › Accessibility › Touch › Back Tap) or an NFC tag. It saves the current clipboard on demand.
 
 ## Test status
 
