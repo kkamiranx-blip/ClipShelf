@@ -44,7 +44,7 @@ so running it inside LiveContainer will not make the keyboard appear.
 
 ## Test status
 
-- `swift test` (24 tests on the storage logic): passing on Linux, Swift 6.0.3.
+- `swift test` (25 tests on the storage logic): passing on Linux, Swift 6.0.3.
 - The iOS build and on-device behaviour have **not** been run yet. First build on GitHub Actions is the compile check.
 
 ## Layout

@@ -41,8 +41,8 @@ final class ClipStore {
         do {
             return (try JSONDecoder().decode(ClipHistory.self, from: data), true)
         } catch {
-            quarantineUnreadableFile()
-            return (ClipHistory(), true)
+            // Only start a fresh log once the undecodable file is safely out of the way.
+            return (ClipHistory(), quarantineUnreadableFile())
         }
     }
 
@@ -66,6 +66,7 @@ final class ClipStore {
     /// If the existing file cannot be read right now, nothing is changed or written.
     @discardableResult
     func mutate(_ body: (inout ClipHistory) -> Void) -> ClipHistory {
+        lastSaveError = nil
         let current = read()
         guard current.canOverwrite else { return current.history }
         var history = current.history
@@ -77,10 +78,16 @@ final class ClipStore {
         return history
     }
 
-    private func quarantineUnreadableFile() {
+    private func quarantineUnreadableFile() -> Bool {
         let stamp = Int(Date().timeIntervalSince1970)
         let target = fileURL.deletingLastPathComponent()
             .appendingPathComponent("history.unreadable-\(stamp).json")
-        try? FileManager.default.moveItem(at: fileURL, to: target)
+        do {
+            try FileManager.default.moveItem(at: fileURL, to: target)
+            return true
+        } catch {
+            lastSaveError = error
+            return false
+        }
     }
 }

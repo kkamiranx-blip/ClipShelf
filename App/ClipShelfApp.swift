@@ -84,7 +84,7 @@ final class HistoryModel: ObservableObject {
     func update(_ item: ClipItem, text: String) {
         var accepted = false
         apply { accepted = $0.update(id: item.id, text: text) }
-        if !accepted {
+        if !accepted && store.lastSaveError == nil {
             toast = "Couldn't save that edit. It may be too long."
         }
     }

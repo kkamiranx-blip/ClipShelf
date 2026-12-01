@@ -222,6 +222,17 @@ final class ClipStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: marker), Data("keep".utf8))
     }
 
+    func testErrorFromEarlierFailureIsClearedByNextMutate() throws {
+        let store = ClipStore(directory: directory)
+        try FileManager.default.createDirectory(at: store.fileURL, withIntermediateDirectories: true)
+        store.mutate { $0.add("blocked") }
+        XCTAssertNotNil(store.lastSaveError)
+
+        try FileManager.default.removeItem(at: store.fileURL)
+        store.mutate { _ in }
+        XCTAssertNil(store.lastSaveError)
+    }
+
     func testSaveFailureIsReported() {
         // A regular file where the parent directory should be makes the save fail.
         let blocker = directory!
