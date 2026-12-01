@@ -35,6 +35,8 @@ enum SharedContainer {
         return Location(directory: directory, isShared: false, groupID: nil)
     }
 
+    static let defaultAppID = "com.clipshelf.app"
+
     static func candidateGroups() -> [String] {
         var groups: [String] = []
         func collect(from bundle: Bundle?) {
@@ -45,10 +47,20 @@ enum SharedContainer {
         collect(from: Bundle.main)
         // Inside the keyboard, the containing app is two folders up:
         // ClipShelf.app/PlugIns/ClipShelfKeyboard.appex
+        var appBundle: Bundle? = Bundle.main
         let bundleURL = Bundle.main.bundleURL
         if bundleURL.pathExtension == "appex" {
             let appURL = bundleURL.deletingLastPathComponent().deletingLastPathComponent()
-            collect(from: Bundle(url: appURL))
+            appBundle = Bundle(url: appURL)
+            collect(from: appBundle)
+        }
+        // Installers append your team ID to the bundle ID (com.clipshelf.app.TEAMID)
+        // and rename the group the same way.
+        if let appID = appBundle?.bundleIdentifier, appID.hasPrefix(defaultAppID + ".") {
+            let suffix = String(appID.dropFirst(defaultAppID.count + 1))
+            if !suffix.isEmpty {
+                groups.append(defaultGroup + "." + suffix)
+            }
         }
         groups.append(defaultGroup)
 

@@ -56,6 +56,9 @@ enum Diagnostics {
         }
 
         rows.append(Row(label: "Shared storage group", value: location.groupID ?? "none"))
+        rows.append(Row(label: "Groups tried", value: SharedContainer.candidateGroups().joined(separator: ", ")))
+        let listed = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]
+        rows.append(Row(label: "Groups listed by installer", value: listed?.joined(separator: ", ") ?? "none"))
         rows.append(Row(label: "iOS", value: ProcessInfo.processInfo.operatingSystemVersionString))
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
