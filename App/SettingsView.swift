@@ -83,7 +83,7 @@ struct SettingsView: View {
                     }
                     Button("Run on-device tests") {
                         selfTestResults = SelfTest.runAll()
-                        footprint = SelfTest.footprintMB().map { String(format: "%.1f MB", $0) }
+                        footprint = MemoryProbe.footprintText()
                     }
                     ForEach(selfTestResults) { result in
                         VStack(alignment: .leading, spacing: 2) {

@@ -29,6 +29,7 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingReload = false
 
     private let bannerLabel = UILabel()
+    private let memoryLabel = UILabel()
     private let emptyLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let globeButton = UIButton(type: .system)
@@ -94,6 +95,7 @@ final class KeyboardViewController: UIInputViewController {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
+                self.memoryLabel.text = "Keyboard memory: \(MemoryProbe.footprintText())"
                 self.captureIfNeeded()
             }
         }
@@ -196,7 +198,10 @@ final class KeyboardViewController: UIInputViewController {
         keyRow.axis = .horizontal
         keyRow.spacing = 6
 
-        let column = UIStackView(arrangedSubviews: [bannerLabel, tableView, keyRow])
+        memoryLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        memoryLabel.textColor = .secondaryLabel
+        memoryLabel.textAlignment = .right
+        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tableView, keyRow])
         column.axis = .vertical
         column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
