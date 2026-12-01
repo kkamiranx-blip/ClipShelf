@@ -8,6 +8,8 @@ struct SettingsView: View {
     private let sizeChoices = [50, 100, 200, 500, 1000, 2000]
 
     @State private var copiedDiagnostics = false
+    @State private var selfTestResults: [SelfTest.Result] = []
+    @State private var footprint: String?
 
     private var diagnostics: [Diagnostics.Row] {
         Diagnostics.collect(location: model.location)
@@ -69,6 +71,34 @@ struct SettingsView: View {
                     Text("Diagnostics")
                 } footer: {
                     Text("If the keyboard is missing from iOS Settings, send a screenshot of this section.")
+                }
+
+                Section {
+                    HStack {
+                        Text("Memory in use now")
+                        Spacer()
+                        Text(footprint ?? "unavailable")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    Button("Run on-device tests") {
+                        selfTestResults = SelfTest.runAll()
+                        footprint = SelfTest.footprintMB().map { String(format: "%.1f MB", $0) }
+                    }
+                    ForEach(selfTestResults) { result in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(result.passed ? "PASS" : "FAIL")  \(result.name)")
+                                .font(.callout)
+                                .foregroundStyle(result.passed ? Color.green : Color.red)
+                            Text(result.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("On-device tests")
+                } footer: {
+                    Text("Runs the core log checks on this phone against a temporary store, not your history. Send a screenshot of the results.")
                 }
 
                 Section {
