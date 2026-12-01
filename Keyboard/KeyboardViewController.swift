@@ -10,6 +10,9 @@ final class KeyboardViewController: UIInputViewController {
     private static let panelHeight: CGFloat = 290
     private static let compactPanelHeight: CGFloat = 190
     private static let previewLength = 240
+    /// The keyboard only renders the most recent clips to stay inside its
+    /// small memory budget; the app still shows the full history.
+    private static let displayLimit = 120
 
     private let location = SharedContainer.resolve()
     private lazy var store = ClipStore(directory: location.directory)
@@ -44,17 +47,20 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if heightConstraint == nil {
-            let constraint = view.heightAnchor.constraint(equalToConstant: Self.panelHeight)
-            constraint.priority = UILayoutPriority(999)
-            constraint.isActive = true
-            heightConstraint = constraint
-        }
         bannerLabel.isHidden = hasFullAccess
-        show(store.load())
         lastPolledChangeCount = nil
-        captureIfNeeded()
-        startPolling()
+        // Defer the disk read, capture and timer until after the switch
+        // animation, so changing to this keyboard paints at once rather than
+        // stuttering while it loads.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            if self.hasFullAccess {
+                self.captureIfNeeded()   // loads, logs a new copy, and shows the list
+            } else {
+                self.show(self.store.load())
+            }
+            self.startPolling()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -66,10 +72,14 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillLayoutSubviews() {
         globeButton.isHidden = !needsInputModeSwitchKey
-        // iPhone in landscape has a compact height; a 290 pt panel would cover the text field.
+        updatePanelHeight()
+        super.viewWillLayoutSubviews()
+    }
+
+    /// iPhone in landscape has a compact height; a 290 pt panel would cover the field.
+    private func updatePanelHeight() {
         heightConstraint?.constant = traitCollection.verticalSizeClass == .compact
             ? Self.compactPanelHeight : Self.panelHeight
-        super.viewWillLayoutSubviews()
     }
 
     // MARK: Clipboard capture
@@ -110,7 +120,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func show(_ history: ClipHistory) {
-        rows = history.ordered
+        // Pinned items sort first in `ordered`, so the cap never hides a pin.
+        rows = Array(history.ordered.prefix(Self.displayLimit))
         tableView.reloadData()
         tableView.backgroundView = rows.isEmpty ? emptyLabel : nil
     }
@@ -174,6 +185,12 @@ final class KeyboardViewController: UIInputViewController {
             deleteButton.widthAnchor.constraint(equalToConstant: 48),
             returnButton.widthAnchor.constraint(equalToConstant: 72),
         ])
+
+        let height = view.heightAnchor.constraint(equalToConstant: Self.panelHeight)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+        heightConstraint = height
+        updatePanelHeight()
     }
 
     private func styleKey(_ button: UIButton, symbol: String?, label: String) {
