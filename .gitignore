@@ -1,0 +1,9 @@
+.build/
+build/
+Payload/
+*.ipa
+*.xcodeproj/
+App/Info.plist
+Keyboard/Info.plist
+.DS_Store
+.agent_worktrees/

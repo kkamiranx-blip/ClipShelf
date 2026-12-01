@@ -1,0 +1,15 @@
+{
+  "task_id": "clipshelf-v1",
+  "goal": "Original clipboard-log app plus globe-key keyboard extension for iOS 17-27, delivered as source and a GitHub Actions build that produces an unsigned IPA for sideloading.",
+  "read_paths": ["ClipShelf/**"],
+  "write_paths": ["ClipShelf/**"],
+  "forbidden_paths": [".env", "**/*.lock", ".git/**", "secrets", "any CopyLog code, strings or assets"],
+  "turn_cap": 20,
+  "time_limit_seconds": 600,
+  "acceptance_commands": [
+    "swift test",
+    "python3 scripts-free validation: project.yml and build.yml parse as YAML; entitlements parse as plists"
+  ],
+  "required_evidence": ["swift test output with exit code", "validation output", "independent reviewer verdict"],
+  "not_verifiable_here": ["iOS compile (no Xcode on Linux)", "on-device behaviour on iOS 27"]
+}

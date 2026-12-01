@@ -1,0 +1,219 @@
+import XCTest
+@testable import ClipCore
+
+final class ClipHistoryTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    func testAddPutsNewestFirst() {
+        var history = ClipHistory()
+        XCTAssertTrue(history.add("one", now: t0))
+        XCTAssertTrue(history.add("two", now: t0.addingTimeInterval(1)))
+        XCTAssertEqual(history.items.map(\.text), ["two", "one"])
+    }
+
+    func testBlankTextIsIgnored() {
+        var history = ClipHistory()
+        XCTAssertFalse(history.add(""))
+        XCTAssertFalse(history.add("  \n\t "))
+        XCTAssertTrue(history.items.isEmpty)
+    }
+
+    func testTextIsStoredExactlyIncludingWhitespace() {
+        var history = ClipHistory()
+        history.add("  padded\n")
+        XCTAssertEqual(history.items.first?.text, "  padded\n")
+    }
+
+    func testOversizedTextIsSkipped() {
+        var history = ClipHistory()
+        XCTAssertTrue(history.add(String(repeating: "a", count: ClipHistory.maxTextLength)))
+        XCTAssertFalse(history.add(String(repeating: "b", count: ClipHistory.maxTextLength + 1)))
+        XCTAssertEqual(history.items.count, 1)
+    }
+
+    func testRecopyMovesToTopWithoutDuplicating() {
+        var history = ClipHistory()
+        history.add("a", now: t0)
+        history.add("b", now: t0.addingTimeInterval(1))
+        let originalID = history.items[1].id
+        history.add("a", now: t0.addingTimeInterval(2))
+        XCTAssertEqual(history.items.map(\.text), ["a", "b"])
+        XCTAssertEqual(history.items[0].id, originalID)
+        XCTAssertEqual(history.items[0].createdAt, t0.addingTimeInterval(2))
+    }
+
+    func testRecopyKeepsPin() {
+        var history = ClipHistory()
+        history.add("a")
+        history.togglePin(id: history.items[0].id)
+        history.add("b")
+        history.add("a")
+        XCTAssertEqual(history.items.first(where: { $0.text == "a" })?.pinned, true)
+    }
+
+    func testTrimDropsOldestUnpinnedOnly() {
+        var history = ClipHistory(maxItems: 10)
+        history.add("keep")
+        history.togglePin(id: history.items[0].id)
+        for index in 0..<15 { history.add("item \(index)") }
+        XCTAssertEqual(history.recentItems.count, 10)
+        XCTAssertEqual(history.pinnedItems.map(\.text), ["keep"])
+        XCTAssertEqual(history.recentItems.first?.text, "item 14")
+        XCTAssertEqual(history.recentItems.last?.text, "item 5")
+    }
+
+    func testSetMaxItemsClampsAndTrims() {
+        var history = ClipHistory()
+        for index in 0..<30 { history.add("item \(index)") }
+        history.setMaxItems(1)
+        XCTAssertEqual(history.maxItems, ClipHistory.maxItemsRange.lowerBound)
+        XCTAssertEqual(history.items.count, ClipHistory.maxItemsRange.lowerBound)
+        history.setMaxItems(1_000_000)
+        XCTAssertEqual(history.maxItems, ClipHistory.maxItemsRange.upperBound)
+    }
+
+    func testUnpinningOverLimitTrims() {
+        var history = ClipHistory(maxItems: 10)
+        history.add("old")
+        let oldID = history.items[0].id
+        history.togglePin(id: oldID)
+        for index in 0..<10 { history.add("item \(index)") }
+        history.togglePin(id: oldID)
+        XCTAssertEqual(history.items.count, 10)
+        XCTAssertFalse(history.items.contains { $0.text == "old" })
+    }
+
+    func testOrderedPutsPinnedFirst() {
+        var history = ClipHistory()
+        history.add("a"); history.add("b"); history.add("c")
+        history.togglePin(id: history.items[2].id)
+        XCTAssertEqual(history.ordered.map(\.text), ["a", "c", "b"])
+    }
+
+    func testCaptureSkipsSameChangeCount() {
+        var history = ClipHistory()
+        XCTAssertTrue(history.capture(text: "x", changeCount: 5))
+        XCTAssertFalse(history.needsCapture(changeCount: 5))
+        XCTAssertFalse(history.capture(text: "y", changeCount: 5))
+        XCTAssertEqual(history.items.map(\.text), ["x"])
+        XCTAssertTrue(history.capture(text: "y", changeCount: 6))
+        XCTAssertEqual(history.items.map(\.text), ["y", "x"])
+    }
+
+    func testCaptureWithNoTextStillMarksSeen() {
+        var history = ClipHistory()
+        XCTAssertFalse(history.capture(text: nil, changeCount: 9))
+        XCTAssertEqual(history.lastSeenChangeCount, 9)
+        XCTAssertTrue(history.items.isEmpty)
+    }
+
+    func testDeletedItemIsNotRecapturedForSameChangeCount() {
+        var history = ClipHistory()
+        history.capture(text: "secret", changeCount: 3)
+        history.remove(id: history.items[0].id)
+        XCTAssertFalse(history.capture(text: "secret", changeCount: 3))
+        XCTAssertTrue(history.items.isEmpty)
+    }
+
+    func testRemoveAndClearUnpinned() {
+        var history = ClipHistory()
+        history.add("a"); history.add("b"); history.add("c")
+        history.togglePin(id: history.items[0].id)
+        history.remove(id: history.items[1].id)
+        XCTAssertEqual(history.items.map(\.text), ["c", "a"])
+        history.clearUnpinned()
+        XCTAssertEqual(history.items.map(\.text), ["c"])
+    }
+
+    func testUpdate() {
+        var history = ClipHistory()
+        history.add("a"); history.add("b")
+        let bID = history.items[0].id
+        XCTAssertFalse(history.update(id: bID, text: "   "))
+        XCTAssertFalse(history.update(id: UUID(), text: "zzz"))
+        XCTAssertTrue(history.update(id: bID, text: "b2"))
+        XCTAssertEqual(history.items.map(\.text), ["b2", "a"])
+        XCTAssertTrue(history.update(id: bID, text: "a"))
+        XCTAssertEqual(history.items.map(\.text), ["a"])
+        XCTAssertEqual(history.items[0].id, bID)
+    }
+
+    func testSearch() {
+        var history = ClipHistory()
+        history.add("Hello World"); history.add("café menu"); history.add("other")
+        XCTAssertEqual(history.search("hello").map(\.text), ["Hello World"])
+        XCTAssertEqual(history.search("CAFE").map(\.text), ["café menu"])
+        XCTAssertEqual(history.search("  ").count, 3)
+        XCTAssertTrue(history.search("missing").isEmpty)
+    }
+
+    func testDecodingOldOrPartialFileUsesDefaults() throws {
+        let history = try JSONDecoder().decode(ClipHistory.self, from: Data("{}".utf8))
+        XCTAssertEqual(history, ClipHistory())
+        let clamped = try JSONDecoder().decode(ClipHistory.self, from: Data(#"{"maxItems": 999999}"#.utf8))
+        XCTAssertEqual(clamped.maxItems, ClipHistory.maxItemsRange.upperBound)
+    }
+}
+
+final class ClipStoreTests: XCTestCase {
+    private var directory: URL!
+
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clipshelf-tests-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    func testLoadWithNoFileIsEmpty() {
+        XCTAssertEqual(ClipStore(directory: directory).load(), ClipHistory())
+    }
+
+    func testRoundTripCreatesDirectory() throws {
+        let store = ClipStore(directory: directory.appendingPathComponent("nested"))
+        var history = ClipHistory(maxItems: 50)
+        history.capture(text: "line one\nline two 🙂", changeCount: 12)
+        history.togglePin(id: history.items[0].id)
+        try store.save(history)
+        XCTAssertEqual(store.load(), history)
+        XCTAssertNil(store.lastSaveError)
+    }
+
+    func testTwoStoresOnOneFileSeeEachOther() {
+        let app = ClipStore(directory: directory)
+        let keyboard = ClipStore(directory: directory)
+        app.mutate { $0.add("from app") }
+        let seen = keyboard.mutate { $0.add("from keyboard") }
+        XCTAssertEqual(seen.items.map(\.text), ["from keyboard", "from app"])
+        XCTAssertEqual(app.load().items.map(\.text), ["from keyboard", "from app"])
+    }
+
+    func testMutateWithoutChangeDoesNotWrite() {
+        let store = ClipStore(directory: directory)
+        store.mutate { _ in }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.fileURL.path))
+    }
+
+    func testUnreadableFileIsMovedAsideNotOverwritten() throws {
+        let store = ClipStore(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: store.fileURL)
+        XCTAssertEqual(store.load(), ClipHistory())
+        let names = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertEqual(names.filter { $0.hasPrefix("history.unreadable-") }.count, 1)
+        XCTAssertFalse(names.contains(ClipStore.fileName))
+        let kept = directory.appendingPathComponent(names.first { $0.hasPrefix("history.unreadable-") }!)
+        XCTAssertEqual(try Data(contentsOf: kept), Data("not json".utf8))
+    }
+
+    func testSaveFailureIsReported() {
+        // A regular file where the parent directory should be makes the save fail.
+        let blocker = directory!
+        try? Data("x".utf8).write(to: blocker)
+        let store = ClipStore(directory: blocker.appendingPathComponent("sub"))
+        XCTAssertThrowsError(try store.save(ClipHistory(items: [ClipItem(text: "a")])))
+        XCTAssertNotNil(store.lastSaveError)
+    }
+}
