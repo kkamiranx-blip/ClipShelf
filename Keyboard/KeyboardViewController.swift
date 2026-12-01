@@ -16,6 +16,9 @@ final class KeyboardViewController: UIInputViewController {
 
     private let location = SharedContainer.resolve()
     private lazy var store = ClipStore(directory: location.directory)
+    /// All disk reads and writes run here, never on the main thread, so the
+    /// list stays scrollable while the history loads or saves.
+    private let ioQueue = DispatchQueue(label: "app.clipshelf.keyboard.io", qos: .userInitiated)
     private var rows: [ClipItem] = []
 
     private var pollTimer: Timer?
@@ -44,6 +47,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         buildInterface()
+        _ = store   // force the lazy init on the main thread
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -58,7 +62,11 @@ final class KeyboardViewController: UIInputViewController {
             if self.hasFullAccess {
                 self.captureIfNeeded()   // loads, logs a new copy, and shows the list
             } else {
-                self.show(self.store.load())
+                self.ioQueue.async { [weak self] in
+                    guard let self = self else { return }
+                    let next = Array(self.store.load().ordered.prefix(Self.displayLimit))
+                    DispatchQueue.main.async { self.showRows(next) }
+                }
             }
             self.startPolling()
         }
@@ -106,23 +114,36 @@ final class KeyboardViewController: UIInputViewController {
         guard changeCount != lastPolledChangeCount else { return }
         lastPolledChangeCount = changeCount
 
-        let saved = store.load()
-        guard saved.needsCapture(changeCount: changeCount) else {
-            show(saved)
-            return
-        }
+        // Read the clipboard on the main thread (it must be foreground), then
+        // hand the slow disk work to the background queue.
         var text: String?
         if pasteboard.hasStrings {
             text = pasteboard.string
         } else if pasteboard.hasURLs {
             text = pasteboard.url?.absoluteString
         }
-        show(store.mutate { $0.capture(text: text, changeCount: changeCount) })
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            let saved = self.store.load()
+            let result = saved.needsCapture(changeCount: changeCount)
+                ? self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
+                : saved
+            let next = Array(result.ordered.prefix(Self.displayLimit))
+            DispatchQueue.main.async { self.showRows(next) }
+        }
     }
 
-    private func show(_ history: ClipHistory) {
-        // Pinned items sort first in `ordered`, so the cap never hides a pin.
-        let next = Array(history.ordered.prefix(Self.displayLimit))
+    /// Runs a store change off the main thread, then refreshes the visible list.
+    private func mutate(_ body: @escaping (inout ClipHistory) -> Void) {
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            let next = Array(self.store.mutate(body).ordered.prefix(Self.displayLimit))
+            DispatchQueue.main.async { self.showRows(next) }
+        }
+    }
+
+    /// Pinned items sort first upstream, so the display cap never hides a pin.
+    private func showRows(_ next: [ClipItem]) {
         guard next != rows else { return }            // nothing changed: don't disturb the scroll
         rows = next
         if tableView.isDragging || tableView.isDecelerating {
@@ -160,6 +181,7 @@ final class KeyboardViewController: UIInputViewController {
         tableView.backgroundColor = .clear
         tableView.rowHeight = 54
         tableView.estimatedRowHeight = 54
+        tableView.backgroundView = emptyLabel
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
 
         styleKey(globeButton, symbol: "globe", label: "Next keyboard")
@@ -309,12 +331,12 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
         let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in
             guard let self = self else { return done(false) }
-            self.show(self.store.mutate { $0.remove(id: item.id) })
+            self.mutate { $0.remove(id: item.id) }
             done(true)
         }
         let pin = UIContextualAction(style: .normal, title: item.pinned ? "Unpin" : "Pin") { [weak self] _, _, done in
             guard let self = self else { return done(false) }
-            self.show(self.store.mutate { $0.togglePin(id: item.id) })
+            self.mutate { $0.togglePin(id: item.id) }
             done(true)
         }
         pin.backgroundColor = .systemOrange
