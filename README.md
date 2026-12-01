@@ -31,6 +31,7 @@ unsigned, and ad-hoc signs the result so the App Group entitlement is embedded.
 ## Install
 
 Open `ClipShelf.ipa` in SideStore or BariStore. It uses two app IDs (app + keyboard).
+If the installer asks about app extensions, choose **Keep App Extensions**: the keyboard is an extension.
 Install it as a real app: a keyboard extension is registered by iOS at install time,
 so running it inside LiveContainer will not make the keyboard appear.
 
@@ -45,7 +46,8 @@ so running it inside LiveContainer will not make the keyboard appear.
 ## Test status
 
 - `swift test` (25 tests on the storage logic): passing on Linux, Swift 6.0.3.
-- The iOS build and on-device behaviour have **not** been run yet. First build on GitHub Actions is the compile check.
+- The iOS build compiles and packages on GitHub Actions (Xcode 26.6).
+- On-device behaviour is still being verified. Settings › Diagnostics in the app shows how the install went.
 
 ## Layout
 

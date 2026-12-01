@@ -1,10 +1,17 @@
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @EnvironmentObject private var model: HistoryModel
     @Environment(\.dismiss) private var dismiss
 
     private let sizeChoices = [50, 100, 200, 500, 1000, 2000]
+
+    @State private var copiedDiagnostics = false
+
+    private var diagnostics: [Diagnostics.Row] {
+        Diagnostics.collect(location: model.location)
+    }
 
     private var maxItems: Binding<Int> {
         Binding(get: { model.history.maxItems }, set: { model.setMaxItems($0) })
@@ -41,6 +48,27 @@ struct SettingsView: View {
                     } else {
                         Text("Your installer did not give ClipShelf a shared App Group, so the keyboard keeps its own log and this app keeps another. The keyboard still logs and pastes normally. Reinstalling with App Groups kept enabled in the installer fixes this.")
                     }
+                }
+
+                Section {
+                    ForEach(diagnostics) { row in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.label)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(row.value)
+                                .font(.callout)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    Button(copiedDiagnostics ? "Copied" : "Copy diagnostics") {
+                        UIPasteboard.general.string = Diagnostics.text(diagnostics)
+                        copiedDiagnostics = true
+                    }
+                } header: {
+                    Text("Diagnostics")
+                } footer: {
+                    Text("If the keyboard is missing from iOS Settings, send a screenshot of this section.")
                 }
 
                 Section {
