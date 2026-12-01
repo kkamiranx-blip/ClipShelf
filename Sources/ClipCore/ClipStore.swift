@@ -7,7 +7,7 @@ final class ClipStore {
     static let fileName = "history.json"
     /// The compact snapshot the keyboard reads. Kept beside the history file.
     static let digestFileName = "recent.json"
-    static let digestLimit = 150
+    static let digestLimit = 80
 
     let fileURL: URL
     /// Set when the most recent save failed, so the UI can say so.
@@ -35,6 +35,11 @@ final class ClipStore {
         let digest = load().digest(limit: ClipStore.digestLimit)
         writeDigest(digest)
         return digest
+    }
+
+    /// Full text of one item, for inserting a row whose digest text was truncated.
+    func fullText(for id: UUID) -> String? {
+        load().items.first { $0.id == id }?.text
     }
 
     private func writeDigest(_ digest: ClipDigest) {

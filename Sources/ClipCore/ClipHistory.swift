@@ -19,20 +19,43 @@ struct ClipItem: Codable, Identifiable, Equatable {
 /// history, so opening the keyboard never decodes a large file. It carries the
 /// visible items (full text, so they can be inserted) plus the change count, so
 /// the keyboard can tell whether a new copy needs logging without a full load.
+/// One row in the digest. Its `text` may be shortened to keep the keyboard's
+/// memory tiny; when `truncated` is true the full text still lives in the
+/// history file and is fetched only if that row is tapped.
+struct ClipDigestEntry: Codable, Equatable {
+    var id: UUID
+    var text: String
+    var createdAt: Date
+    var pinned: Bool
+    var isURL: Bool
+    var truncated: Bool
+}
+
 struct ClipDigest: Codable, Equatable {
     var lastSeenChangeCount: Int?
-    var items: [ClipItem]
+    var items: [ClipDigestEntry]
 
-    init(lastSeenChangeCount: Int? = nil, items: [ClipItem] = []) {
+    init(lastSeenChangeCount: Int? = nil, items: [ClipDigestEntry] = []) {
         self.lastSeenChangeCount = lastSeenChangeCount
         self.items = items
     }
 }
 
 extension ClipHistory {
-    /// The newest `limit` items (pinned first), for the keyboard's quick view.
-    func digest(limit: Int) -> ClipDigest {
-        ClipDigest(lastSeenChangeCount: lastSeenChangeCount, items: Array(ordered.prefix(limit)))
+    /// Chars kept per entry in the digest. The keyboard only previews ~240,
+    /// and a tapped long entry fetches its full text, so this bounds the
+    /// keyboard's resident memory no matter how large individual clips are.
+    static let digestTextCap = 2000
+
+    /// The newest `limit` items (pinned first) as light entries for the keyboard.
+    func digest(limit: Int, textCap: Int = ClipHistory.digestTextCap) -> ClipDigest {
+        let entries = ordered.prefix(limit).map { item -> ClipDigestEntry in
+            let truncated = item.text.count > textCap
+            let text = truncated ? String(item.text.prefix(textCap)) : item.text
+            return ClipDigestEntry(id: item.id, text: text, createdAt: item.createdAt,
+                                   pinned: item.pinned, isURL: item.looksLikeURL, truncated: truncated)
+        }
+        return ClipDigest(lastSeenChangeCount: lastSeenChangeCount, items: Array(entries))
     }
 }
 

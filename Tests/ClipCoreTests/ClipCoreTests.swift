@@ -187,6 +187,39 @@ final class ClipStoreTests: XCTestCase {
         XCTAssertEqual(digest.items.dropFirst().first?.text, "item 299")
     }
 
+    func testDigestTruncatesLongEntriesAndFlagsThem() {
+        var history = ClipHistory()
+        let long = String(repeating: "a", count: 5000)
+        history.add(long)
+        history.add("short one")
+        let d = history.digest(limit: 80, textCap: 2000)
+        let shortEntry = d.items.first { !$0.truncated }!
+        let longEntry = d.items.first { $0.truncated }!
+        XCTAssertEqual(shortEntry.text, "short one")
+        XCTAssertFalse(shortEntry.truncated)
+        XCTAssertEqual(longEntry.text.count, 2000)
+        XCTAssertTrue(longEntry.truncated)
+    }
+
+    func testDigestEntryCarriesURLAndPinFlags() {
+        var history = ClipHistory()
+        history.add("https://example.com")
+        history.togglePin(id: history.items[0].id)
+        let entry = history.digest(limit: 80).items.first!
+        XCTAssertTrue(entry.isURL)
+        XCTAssertTrue(entry.pinned)
+        XCTAssertFalse(entry.truncated)
+    }
+
+    func testFullTextFetchesUntruncatedValue() throws {
+        let store = ClipStore(directory: directory)
+        let long = String(repeating: "z", count: 5000)
+        let result = store.mutate { $0.add(long) }
+        let id = result.items[0].id
+        XCTAssertEqual(store.fullText(for: id)?.count, 5000)
+        XCTAssertNil(store.fullText(for: UUID()))
+    }
+
     func testSaveWritesDigestAndLoadDigestReadsIt() throws {
         let store = ClipStore(directory: directory)
         var history = ClipHistory()

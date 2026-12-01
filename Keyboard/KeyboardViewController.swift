@@ -12,14 +12,14 @@ final class KeyboardViewController: UIInputViewController {
     private static let previewLength = 240
     /// The keyboard only renders the most recent clips to stay inside its
     /// small memory budget; the app still shows the full history.
-    private static let displayLimit = 120
+    private static let displayLimit = 60
 
     private let location = SharedContainer.resolve()
     private lazy var store = ClipStore(directory: location.directory)
     /// All disk reads and writes run here, never on the main thread, so the
     /// list stays scrollable while the history loads or saves.
     private let ioQueue = DispatchQueue(label: "app.clipshelf.keyboard.io", qos: .userInitiated)
-    private var rows: [ClipItem] = []
+    private var rows: [ClipDigestEntry] = []
 
     private var pollTimer: Timer?
     private var deleteDelayTimer: Timer?
@@ -121,7 +121,7 @@ final class KeyboardViewController: UIInputViewController {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             let result = self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
-            let next = Array(result.ordered.prefix(Self.displayLimit))
+            let next = result.digest(limit: Self.displayLimit).items
             DispatchQueue.main.async { self.showRows(next) }
         }
     }
@@ -130,13 +130,13 @@ final class KeyboardViewController: UIInputViewController {
     private func mutate(_ body: @escaping (inout ClipHistory) -> Void) {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
-            let next = Array(self.store.mutate(body).ordered.prefix(Self.displayLimit))
+            let next = self.store.mutate(body).digest(limit: Self.displayLimit).items
             DispatchQueue.main.async { self.showRows(next) }
         }
     }
 
     /// Pinned items sort first upstream, so the display cap never hides a pin.
-    private func showRows(_ next: [ClipItem]) {
+    private func showRows(_ next: [ClipDigestEntry]) {
         guard next != rows else { return }            // nothing changed: don't disturb the scroll
         rows = next
         if tableView.isDragging || tableView.isDecelerating {
@@ -290,7 +290,7 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
         content.text = String(flattened.prefix(Self.previewLength))
         content.textProperties.numberOfLines = 1
         content.textProperties.font = .preferredFont(forTextStyle: .callout)
-        let kind = item.looksLikeURL ? "Link" : "Text"
+        let kind = item.isURL ? "Link" : "Text"
         let when = relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date())
         content.secondaryText = "\(kind) · \(when)"
         content.secondaryTextProperties.color = .secondaryLabel
@@ -314,7 +314,17 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row < rows.count else { return }
-        textDocumentProxy.insertText(rows[indexPath.row].text)
+        let entry = rows[indexPath.row]
+        guard entry.truncated else {
+            textDocumentProxy.insertText(entry.text)
+            return
+        }
+        // Long clip: its digest text is shortened, so fetch the full text first.
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            let full = self.store.fullText(for: entry.id) ?? entry.text
+            DispatchQueue.main.async { self.textDocumentProxy.insertText(full) }
+        }
     }
 
     func tableView(_ tableView: UITableView,
