@@ -5,6 +5,9 @@ import Foundation
 /// load -> modify -> atomic save rather than trusting an in-memory copy.
 final class ClipStore {
     static let fileName = "history.json"
+    /// The compact snapshot the keyboard reads. Kept beside the history file.
+    static let digestFileName = "recent.json"
+    static let digestLimit = 150
 
     let fileURL: URL
     /// Set when the most recent save failed, so the UI can say so.
@@ -16,6 +19,27 @@ final class ClipStore {
 
     convenience init(directory: URL) {
         self.init(fileURL: directory.appendingPathComponent(ClipStore.fileName))
+    }
+
+    var digestURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent(ClipStore.digestFileName)
+    }
+
+    /// The keyboard's quick-open path: decode only the small digest. Falls back
+    /// to the full history (and writes a digest) the first time, before any save.
+    func loadDigest() -> ClipDigest {
+        if let data = try? Data(contentsOf: digestURL),
+           let digest = try? JSONDecoder().decode(ClipDigest.self, from: data) {
+            return digest
+        }
+        let digest = load().digest(limit: ClipStore.digestLimit)
+        writeDigest(digest)
+        return digest
+    }
+
+    private func writeDigest(_ digest: ClipDigest) {
+        guard let data = try? JSONEncoder().encode(digest) else { return }
+        try? data.write(to: digestURL, options: .atomic)   // best-effort; history is the source of truth
     }
 
     /// Returns the saved log, or an empty one if there is no file yet.
@@ -55,6 +79,7 @@ final class ClipStore {
             let data = try JSONEncoder().encode(history)
             try data.write(to: fileURL, options: .atomic)
             lastSaveError = nil
+            writeDigest(history.digest(limit: ClipStore.digestLimit))
         } catch {
             lastSaveError = error
             throw error

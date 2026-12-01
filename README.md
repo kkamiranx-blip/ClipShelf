@@ -52,7 +52,7 @@ so running it inside LiveContainer will not make the keyboard appear.
 ## Layout
 
 ```
-Sources/ClipCore/   storage logic shared by app and keyboard (unit tested)
+Sources/ClipCore/   storage logic + compact digest the keyboard reads (unit tested)
 Keyboard/           keyboard extension (UIKit)
 App/                app (SwiftUI)
 Tests/              unit tests

@@ -15,6 +15,27 @@ struct ClipItem: Codable, Identifiable, Equatable {
     }
 }
 
+/// A small, cheap-to-decode snapshot the keyboard reads instead of the whole
+/// history, so opening the keyboard never decodes a large file. It carries the
+/// visible items (full text, so they can be inserted) plus the change count, so
+/// the keyboard can tell whether a new copy needs logging without a full load.
+struct ClipDigest: Codable, Equatable {
+    var lastSeenChangeCount: Int?
+    var items: [ClipItem]
+
+    init(lastSeenChangeCount: Int? = nil, items: [ClipItem] = []) {
+        self.lastSeenChangeCount = lastSeenChangeCount
+        self.items = items
+    }
+}
+
+extension ClipHistory {
+    /// The newest `limit` items (pinned first), for the keyboard's quick view.
+    func digest(limit: Int) -> ClipDigest {
+        ClipDigest(lastSeenChangeCount: lastSeenChangeCount, items: Array(ordered.prefix(limit)))
+    }
+}
+
 extension ClipItem {
     /// A single bare http(s) link, used to tag entries in the list.
     var looksLikeURL: Bool {

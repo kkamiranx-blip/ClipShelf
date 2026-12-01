@@ -175,6 +175,44 @@ final class ClipStoreTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    func testDigestCapsAndKeepsChangeCount() {
+        var history = ClipHistory()
+        history.capture(text: "first", changeCount: 7)
+        for i in 0..<300 { history.add("item \(i)") }
+        history.togglePin(id: history.items.last!.id)   // pin an old one
+        let digest = history.digest(limit: 150)
+        XCTAssertEqual(digest.items.count, 150)
+        XCTAssertEqual(digest.lastSeenChangeCount, 7)
+        XCTAssertEqual(digest.items.first?.pinned, true)          // pinned sorts first
+        XCTAssertEqual(digest.items.dropFirst().first?.text, "item 299")
+    }
+
+    func testSaveWritesDigestAndLoadDigestReadsIt() throws {
+        let store = ClipStore(directory: directory)
+        var history = ClipHistory()
+        history.capture(text: "hello", changeCount: 4)
+        try store.save(history)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.digestURL.path))
+        let digest = store.loadDigest()
+        XCTAssertEqual(digest.lastSeenChangeCount, 4)
+        XCTAssertEqual(digest.items.map(\.text), ["hello"])
+    }
+
+    func testLoadDigestFallsBackToHistoryThenPersists() throws {
+        let store = ClipStore(directory: directory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // A history file with no digest beside it (as after upgrading).
+        var history = ClipHistory()
+        history.capture(text: "legacy", changeCount: 9)
+        try Data(JSONEncoder().encode(history)).write(to: store.fileURL)
+        try? FileManager.default.removeItem(at: store.digestURL)
+
+        let digest = store.loadDigest()
+        XCTAssertEqual(digest.items.map(\.text), ["legacy"])
+        XCTAssertEqual(digest.lastSeenChangeCount, 9)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.digestURL.path))
+    }
+
     func testLoadWithNoFileIsEmpty() {
         XCTAssertEqual(ClipStore(directory: directory).load(), ClipHistory())
     }

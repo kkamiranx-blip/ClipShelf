@@ -53,22 +53,17 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         bannerLabel.isHidden = hasFullAccess
-        lastPolledChangeCount = nil
-        // Defer the disk read, capture and timer until after the switch
-        // animation, so changing to this keyboard paints at once rather than
-        // stuttering while it loads.
-        DispatchQueue.main.async { [weak self] in
+        // Read only the small digest, off the main thread, so the keyboard opens
+        // immediately however large the full history has grown.
+        ioQueue.async { [weak self] in
             guard let self = self else { return }
-            if self.hasFullAccess {
-                self.captureIfNeeded()   // loads, logs a new copy, and shows the list
-            } else {
-                self.ioQueue.async { [weak self] in
-                    guard let self = self else { return }
-                    let next = Array(self.store.load().ordered.prefix(Self.displayLimit))
-                    DispatchQueue.main.async { self.showRows(next) }
-                }
+            let digest = self.store.loadDigest()
+            DispatchQueue.main.async {
+                self.lastPolledChangeCount = digest.lastSeenChangeCount
+                self.showRows(Array(digest.items.prefix(Self.displayLimit)))
+                self.startPolling()
+                self.captureIfNeeded()   // no-op unless a new copy appeared since
             }
-            self.startPolling()
         }
     }
 
@@ -122,12 +117,10 @@ final class KeyboardViewController: UIInputViewController {
         } else if pasteboard.hasURLs {
             text = pasteboard.url?.absoluteString
         }
+        // A new copy is the only time the full history is touched.
         ioQueue.async { [weak self] in
             guard let self = self else { return }
-            let saved = self.store.load()
-            let result = saved.needsCapture(changeCount: changeCount)
-                ? self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
-                : saved
+            let result = self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
             let next = Array(result.ordered.prefix(Self.displayLimit))
             DispatchQueue.main.async { self.showRows(next) }
         }
