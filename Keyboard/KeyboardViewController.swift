@@ -20,6 +20,13 @@ final class KeyboardViewController: UIInputViewController {
     /// list stays scrollable while the history loads or saves.
     private let ioQueue = DispatchQueue(label: "app.clipshelf.keyboard.io", qos: .userInitiated)
     private var rows: [ClipDigestEntry] = []
+    /// Display strings, built off the main thread so scrolling only assigns them.
+    private var views: [RowView] = []
+    private struct RowView: Equatable {
+        let title: String
+        let subtitle: String
+        let pinned: Bool
+    }
 
     private var pollTimer: Timer?
     private var deleteDelayTimer: Timer?
@@ -59,9 +66,11 @@ final class KeyboardViewController: UIInputViewController {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             let digest = self.store.loadDigest()
+            let entries = Array(digest.items.prefix(Self.displayLimit))
+            let views = self.makeViews(entries)
             DispatchQueue.main.async {
                 self.lastPolledChangeCount = digest.lastSeenChangeCount
-                self.showRows(Array(digest.items.prefix(Self.displayLimit)))
+                self.showRows(entries, views)
                 self.startPolling()
                 self.captureIfNeeded()   // no-op unless a new copy appeared since
             }
@@ -124,7 +133,8 @@ final class KeyboardViewController: UIInputViewController {
             guard let self = self else { return }
             let result = self.store.mutate { $0.capture(text: text, changeCount: changeCount) }
             let next = result.digest(limit: Self.displayLimit).items
-            DispatchQueue.main.async { self.showRows(next) }
+            let views = self.makeViews(next)
+            DispatchQueue.main.async { self.showRows(next, views) }
         }
     }
 
@@ -133,14 +143,30 @@ final class KeyboardViewController: UIInputViewController {
         ioQueue.async { [weak self] in
             guard let self = self else { return }
             let next = self.store.mutate(body).digest(limit: Self.displayLimit).items
-            DispatchQueue.main.async { self.showRows(next) }
+            let views = self.makeViews(next)
+            DispatchQueue.main.async { self.showRows(next, views) }
+        }
+    }
+
+    /// Builds the row text. Runs on the background queue only, never on the main thread.
+    private func makeViews(_ entries: [ClipDigestEntry]) -> [RowView] {
+        let now = Date()
+        return entries.map { item in
+            // Cut to the visible length first, so cleanup never scans the whole clip.
+            let title = String(item.text.prefix(Self.previewLength))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " ")
+            let kind = item.isURL ? "Link" : "Text"
+            let when = relativeFormatter.localizedString(for: item.createdAt, relativeTo: now)
+            return RowView(title: title, subtitle: "\(kind) · \(when)", pinned: item.pinned)
         }
     }
 
     /// Pinned items sort first upstream, so the display cap never hides a pin.
-    private func showRows(_ next: [ClipDigestEntry]) {
+    private func showRows(_ next: [ClipDigestEntry], _ nextViews: [RowView]) {
         guard next != rows else { return }            // nothing changed: don't disturb the scroll
         rows = next
+        views = nextViews
         if tableView.isDragging || tableView.isDecelerating {
             pendingReload = true                      // apply once scrolling stops
         } else {
@@ -286,20 +312,15 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellID, for: indexPath)
-        let item = rows[indexPath.row]
+        let view = views[indexPath.row]
 
         var content = cell.defaultContentConfiguration()
-        let flattened = item.text
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\n", with: " ")
-        content.text = String(flattened.prefix(Self.previewLength))
+        content.text = view.title
         content.textProperties.numberOfLines = 1
         content.textProperties.font = .preferredFont(forTextStyle: .callout)
-        let kind = item.isURL ? "Link" : "Text"
-        let when = relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date())
-        content.secondaryText = "\(kind) · \(when)"
+        content.secondaryText = view.subtitle
         content.secondaryTextProperties.color = .secondaryLabel
-        if item.pinned {
+        if view.pinned {
             content.image = UIImage(systemName: "pin.fill")
             content.imageProperties.tintColor = .systemOrange
         }
