@@ -46,11 +46,15 @@ struct CopyClipIntent: AppIntent {
     static var description = IntentDescription("Shows your copied clips and copies the one you choose.")
     static var openAppWhenRun: Bool = false
 
+    /// Left empty on purpose: the menu of clips is the parameter's choice list.
+    @Parameter(title: "Clip")
+    var clip: ClipEntity?
+
     @MainActor
     func perform() async throws -> some IntentResult {
         let clips = ClipLibrary.recent()
         guard !clips.isEmpty else { return .result() }
-        let chosen = try await requestDisambiguation(among: clips, dialog: "Choose a clip to copy")
+        let chosen = try await $clip.requestDisambiguation(among: clips, dialog: "Choose a clip to copy")
         UIPasteboard.general.string = chosen.text
         return .result()
     }

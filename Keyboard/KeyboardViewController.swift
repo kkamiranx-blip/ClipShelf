@@ -44,6 +44,8 @@ final class KeyboardViewController: UIInputViewController {
         var entries: [ClipDigestEntry] = []
         var views: [RowView] = []
         var sections: [ClipSection] = []
+        /// The same rows, favourites only.
+        var favoriteSections: [ClipSection] = []
     }
 
     private var snapshot = Snapshot()
@@ -56,6 +58,12 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingReload = false
 
     private let bannerLabel = UILabel()
+    private let tabControl = UISegmentedControl(items: ["All", "Favorites"])
+    /// Which list the table shows. Both lists are built together, so switching is instant.
+    private var favoritesOnly = false
+    private var activeSections: [ClipSection] {
+        favoritesOnly ? snapshot.favoriteSections : snapshot.sections
+    }
     private let memoryLabel = UILabel()
     private let emptyLabel = UILabel()
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -219,6 +227,10 @@ final class KeyboardViewController: UIInputViewController {
                 snap.sections.append(ClipSection(title: title, indices: [index]))
             }
         }
+        let favouriteRows = entries.indices.filter { entries[$0].pinned }
+        if !favouriteRows.isEmpty {
+            snap.favoriteSections = [ClipSection(title: "Favourites", indices: favouriteRows)]
+        }
         return snap
     }
 
@@ -236,7 +248,7 @@ final class KeyboardViewController: UIInputViewController {
     private func applyRows() {
         pendingReload = false
         tableView.reloadData()
-        tableView.backgroundView = snapshot.entries.isEmpty ? emptyLabel : nil
+        tableView.backgroundView = activeSections.isEmpty ? emptyLabel : nil
     }
 
     // MARK: Interface
@@ -286,7 +298,9 @@ final class KeyboardViewController: UIInputViewController {
         memoryLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
         memoryLabel.textColor = .secondaryLabel
         memoryLabel.textAlignment = .right
-        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tableView, keyRow])
+        tabControl.selectedSegmentIndex = 0
+        tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tabControl, tableView, keyRow])
         column.axis = .vertical
         column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -323,6 +337,14 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     // MARK: Keys
+
+    @objc private func tabChanged() {
+        favoritesOnly = tabControl.selectedSegmentIndex == 1
+        emptyLabel.text = favoritesOnly
+            ? "No favourites yet.\nSwipe a clip and tap Favourite."
+            : "Nothing logged yet.\nCopy something, then open this keyboard."
+        applyRows()
+    }
 
     @objc private func insertSpace() {
         textDocumentProxy.insertText(" ")
@@ -367,21 +389,21 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
 
     /// Maps a table position (section, row) to an index into `snapshot.entries`.
     private func index(at indexPath: IndexPath) -> Int? {
-        guard indexPath.section < snapshot.sections.count,
-              indexPath.row < snapshot.sections[indexPath.section].indices.count else { return nil }
-        return snapshot.sections[indexPath.section].indices[indexPath.row]
+        guard indexPath.section < activeSections.count,
+              indexPath.row < activeSections[indexPath.section].indices.count else { return nil }
+        return activeSections[indexPath.section].indices[indexPath.row]
     }
 
     func numberOfSections(in tableView: UITableView) -> Int {
-        snapshot.sections.count
+        activeSections.count
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        snapshot.sections[section].title
+        activeSections[section].title
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        snapshot.sections[section].indices.count
+        activeSections[section].indices.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
