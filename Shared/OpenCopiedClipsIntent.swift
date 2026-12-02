@@ -59,3 +59,18 @@ struct CopyClipIntent: AppIntent {
         return .result()
     }
 }
+
+/// Copies the newest clip (favourites first) with no menu. Used by the Control
+/// Center button, which runs without opening the app.
+struct CopyNewestClipIntent: AppIntent {
+    static var title: LocalizedStringResource = "Copy Newest Clip"
+    static var description = IntentDescription("Copies your most recent ClipShelf clip.")
+    static var openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        guard let newest = ClipLibrary.recent(limit: 1).first else { return .result() }
+        UIPasteboard.general.string = newest.text
+        return .result()
+    }
+}
