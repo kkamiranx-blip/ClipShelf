@@ -11,7 +11,7 @@ final class KeyboardViewController: UIInputViewController {
     private static let compactPanelHeight: CGFloat = 190
     /// Characters read from each clip to build its heading and preview. Only
     /// this much is ever shown in the keyboard, so the rest is never processed.
-    private static let previewLength = 240
+    private static let previewLength = 140
     /// Characters of the first line shown as the heading.
     private static let headingLength = 60
     /// Characters of the following text shown as the preview line.
@@ -159,14 +159,18 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// Created once; only ever used on the background queue.
+    private static let stamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
     /// Builds the row text and groups. Runs on the background queue only.
     /// Pinned clips sort first upstream, so each group is one contiguous run.
     private func makeSnapshot(_ entries: [ClipDigestEntry]) -> Snapshot {
         let calendar = Calendar.current
-        let stamp = DateFormatter()
-        stamp.dateStyle = .medium
-        stamp.timeStyle = .short
-
         let previewAttributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.preferredFont(forTextStyle: .footnote),
             .foregroundColor: UIColor.secondaryLabel,
@@ -191,7 +195,7 @@ final class KeyboardViewController: UIInputViewController {
                 : ""
 
             let kind = item.isURL ? "Link" : "Text"
-            let meta = "\(kind) · \(stamp.string(from: item.createdAt))"
+            let meta = "\(kind) · \(Self.stamp.string(from: item.createdAt))"
             let secondary = NSMutableAttributedString()
             if !preview.isEmpty {
                 secondary.append(NSAttributedString(string: preview + "\n", attributes: previewAttributes))

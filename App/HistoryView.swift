@@ -8,7 +8,8 @@ struct HistoryView: View {
     @State private var showSettings = false
     @State private var confirmClear = false
 
-    private var results: [ClipItem] { model.history.search(query) }
+    /// Searched once per change, not once per redraw.
+    @State private var results: [ClipItem] = []
 
     var body: some View {
         NavigationStack {
@@ -51,7 +52,12 @@ struct HistoryView: View {
                     .environmentObject(model)
             }
             .overlay(alignment: .bottom) { toastView }
-            .onAppear { model.refresh() }
+            .onAppear {
+                model.refresh()
+                results = model.history.search(query)
+            }
+            .onChange(of: query) { _, new in results = model.history.search(new) }
+            .onChange(of: model.history.items) { _, _ in results = model.history.search(query) }
         }
     }
 

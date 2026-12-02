@@ -11,9 +11,8 @@ struct SettingsView: View {
     @State private var selfTestResults: [SelfTest.Result] = []
     @State private var footprint: String?
 
-    private var diagnostics: [Diagnostics.Row] {
-        Diagnostics.collect(location: model.location)
-    }
+    /// Collected once when the section appears, not on every redraw.
+    @State private var diagnostics: [Diagnostics.Row] = []
 
     private var maxItems: Binding<Int> {
         Binding(get: { model.history.maxItems }, set: { model.setMaxItems($0) })
@@ -72,6 +71,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("If the keyboard is missing from iOS Settings, send a screenshot of this section.")
                 }
+                .onAppear { diagnostics = Diagnostics.collect(location: model.location) }
 
                 Section {
                     HStack {
