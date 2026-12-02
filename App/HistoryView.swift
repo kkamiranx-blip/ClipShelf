@@ -7,6 +7,13 @@ struct HistoryView: View {
     @State private var editing: ClipItem?
     @State private var showSettings = false
     @State private var confirmClear = false
+    @State private var tab: HistoryTab = .all
+
+    private enum HistoryTab: String, CaseIterable, Identifiable {
+        case all = "All"
+        case favorites = "Favorites"
+        var id: String { rawValue }
+    }
 
     /// Searched once per change, not once per redraw.
     @State private var results: [ClipItem] = []
@@ -47,6 +54,10 @@ struct HistoryView: View {
                 EditClipView(item: item)
                     .environmentObject(model)
             }
+            .sheet(isPresented: $model.showingPicker) {
+                ClipPickerView()
+                    .environmentObject(model)
+            }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(model)
@@ -62,9 +73,10 @@ struct HistoryView: View {
     }
 
     private var list: some View {
-        List {
-            let pinned = results.filter { $0.pinned }
-            let recent = results.filter { !$0.pinned }
+        let shown = tab == .favorites ? results.filter { $0.pinned } : results
+        return List {
+            let pinned = shown.filter { $0.pinned }
+            let recent = shown.filter { !$0.pinned }
             if !pinned.isEmpty {
                 Section("Pinned") {
                     ForEach(pinned) { row(for: $0) }
@@ -75,12 +87,21 @@ struct HistoryView: View {
                     ForEach(recent) { row(for: $0) }
                 }
             }
-            if results.isEmpty {
-                Text("No clips match “\(query)”.")
+            if shown.isEmpty {
+                Text(query.isEmpty ? "No favourites yet." : "No clips match “\(query)”.")
                     .foregroundStyle(.secondary)
             }
         }
         .listStyle(.insetGrouped)
+        .safeAreaInset(edge: .top) {
+            Picker("Show", selection: $tab) {
+                ForEach(HistoryTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 6)
+            .background(.bar)
+        }
     }
 
     private func row(for item: ClipItem) -> some View {

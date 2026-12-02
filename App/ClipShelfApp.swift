@@ -27,6 +27,8 @@ final class HistoryModel: ObservableObject {
 
     @Published private(set) var history = ClipHistory()
     @Published var toast: String?
+    /// Set when Control Center asked for the picker.
+    @Published var showingPicker = false
     @Published var captureOnOpen: Bool {
         didSet { UserDefaults.standard.set(captureOnOpen, forKey: Self.captureOnOpenKey) }
     }
@@ -50,6 +52,9 @@ final class HistoryModel: ObservableObject {
     /// iOS may ask "Allow Paste" here unless Settings › ClipShelf ›
     /// Paste from Other Apps is set to Allow.
     func refresh() {
+        if ClipPickerRequest.takePending() {
+            showingPicker = true
+        }
         let saved = store.load()
         let pasteboard = UIPasteboard.general
         let changeCount = pasteboard.changeCount
