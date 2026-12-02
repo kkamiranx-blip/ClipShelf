@@ -54,10 +54,6 @@ struct HistoryView: View {
                 EditClipView(item: item)
                     .environmentObject(model)
             }
-            .sheet(isPresented: $model.showingPicker) {
-                ClipPickerView()
-                    .environmentObject(model)
-            }
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(model)
