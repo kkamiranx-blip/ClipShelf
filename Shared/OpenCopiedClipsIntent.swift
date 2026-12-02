@@ -1,39 +1,57 @@
 import AppIntents
 import Foundation
+import UIKit
 
-/// Opens ClipShelf on the clip picker. It is compiled into both the app and the
-/// Control Center extension: iOS runs this intent inside the app, so the app must
-/// know the type, or the button does nothing.
-struct OpenCopiedClipsIntent: AppIntent {
-    static var title: LocalizedStringResource = "Open Copied Clips"
-    static var description = IntentDescription("Opens ClipShelf so you can choose a copied clip.")
-    static var openAppWhenRun: Bool = true
+/// One logged clip, offered as a choice to the user.
+struct ClipEntity: AppEntity {
+    static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Clip")
+    static var defaultQuery = ClipQuery()
 
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        ClipPickerRequest.request()
-        return .result()
+    let id: UUID
+    let text: String
+    let createdAt: Date
+
+    var displayRepresentation: DisplayRepresentation {
+        let flat = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+        return DisplayRepresentation(title: "\(String(flat.prefix(80)))")
     }
 }
 
-/// A one-shot request left in the shared App Group for the app to pick up.
-enum ClipPickerRequest {
-    private static let key = "clipPickerRequested"
-
-    private static var defaults: UserDefaults {
-        let group = SharedContainer.resolve().groupID
-        return group.flatMap { UserDefaults(suiteName: $0) } ?? .standard
+struct ClipQuery: EntityQuery {
+    func entities(for identifiers: [UUID]) async throws -> [ClipEntity] {
+        ClipLibrary.recent().filter { identifiers.contains($0.id) }
     }
 
-    static func request() {
-        defaults.set(true, forKey: key)
+    func suggestedEntities() async throws -> [ClipEntity] {
+        ClipLibrary.recent()
     }
+}
 
-    /// Returns true once per request, then clears it.
-    static func takePending() -> Bool {
-        let store = defaults
-        guard store.bool(forKey: key) else { return false }
-        store.set(false, forKey: key)
-        return true
+/// Reads the shared log without the app running.
+enum ClipLibrary {
+    /// Favourites first, then newest, capped so the menu stays short.
+    static func recent(limit: Int = 50) -> [ClipEntity] {
+        let store = ClipStore(directory: SharedContainer.resolve().directory)
+        return store.load().ordered.prefix(limit).map {
+            ClipEntity(id: $0.id, text: $0.text, createdAt: $0.createdAt)
+        }
+    }
+}
+
+/// Shows a menu of clips over whatever app is on screen, then copies the choice.
+/// Runs without opening ClipShelf.
+struct CopyClipIntent: AppIntent {
+    static var title: LocalizedStringResource = "Copy a Clip"
+    static var description = IntentDescription("Shows your copied clips and copies the one you choose.")
+    static var openAppWhenRun: Bool = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let clips = ClipLibrary.recent()
+        guard !clips.isEmpty else { return .result() }
+        let chosen = try await requestDisambiguation(among: clips, dialog: "Choose a clip to copy")
+        UIPasteboard.general.string = chosen.text
+        return .result()
     }
 }

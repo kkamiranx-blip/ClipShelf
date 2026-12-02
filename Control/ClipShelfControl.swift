@@ -8,8 +8,8 @@ struct CopiedClipsControl: ControlWidget {
 
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: Self.kind) {
-            ControlWidgetButton(action: OpenCopiedClipsIntent()) {
-                Label("Copied Clips", systemImage: "doc.on.clipboard")
+            ControlWidgetButton(action: CopyClipIntent()) {
+                Label("Copy a Clip", systemImage: "doc.on.clipboard")
             }
         }
         .displayName("ClipShelf")
