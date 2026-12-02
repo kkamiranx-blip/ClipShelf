@@ -55,6 +55,7 @@ enum Diagnostics {
             ))
         }
 
+        rows.append(Row(label: "Extensions inside the app", value: plugIns.isEmpty ? "none" : plugIns.joined(separator: ", ")))
         rows.append(Row(label: "Shared storage group", value: location.groupID ?? "none"))
         rows.append(Row(label: "Groups tried", value: SharedContainer.candidateGroups().joined(separator: ", ")))
         let listed = bundle.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]
