@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "13"
+    CURRENT_PROJECT_VERSION: "14"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     # The IPA is built unsigned; your sideloading tool signs it with your Apple ID.
@@ -50,6 +50,8 @@ targets:
     dependencies:
       - target: ClipShelfKeyboard
         embed: true
+      - target: ClipShelfControl
+        embed: true
   ClipShelfKeyboard:
     type: app-extension
     platform: iOS
@@ -78,6 +80,23 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app.keyboard
+  ClipShelfControl:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: Control
+    info:
+      path: Control/Info.plist
+      properties:
+        CFBundleDisplayName: ClipShelf
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app.control
 schemes:
   ClipShelf:
     build:
