@@ -62,8 +62,10 @@ final class TypingView: UIView {
 
     /// The enlarged letter shown above a pressed key. One view, reused for every key.
     private let bubble = UILabel()
+    private var bubbleKey: Key?
     private var returnSymbol = "return"
     private var returnProminent = false
+    private let haptic = UIImpactFeedbackGenerator(style: .light)
 
     private static let globeUnits: CGFloat = 1.25
 
@@ -122,6 +124,7 @@ final class TypingView: UIView {
         guard symbol != returnSymbol || prominent != returnProminent else { return }
         returnSymbol = symbol
         returnProminent = prominent
+        restyle()
         refreshLabels()
     }
 
@@ -202,56 +205,61 @@ final class TypingView: UIView {
                 key.view.layer.cornerRadius = Self.cornerRadius
                 key.view.layer.cornerCurve = .continuous
                 key.view.layer.borderWidth = 0.5
-                key.icon.preferredSymbolConfiguration = Self.iconConfig
                 key.label.textAlignment = .center
                 key.label.textColor = .label
-                key.label.adjustsFontSizeToFitWidth = true
-                key.label.minimumScaleFactor = 0.6
-                key.icon.contentMode = .center
-                key.icon.tintColor = .label
-                key.view.addSubview(key.label)
-                key.view.addSubview(key.icon)
-                addSubview(key.view)
-            }
-        }
-        globeButton.isHidden = !showsGlobe
-        refreshLabels()
-        setNeedsLayout()
-    }
-
-    private func refreshLabels() {
-        let upper = page == .letters && shifted
-        for row in rows {
-            for key in row {
-                var text: String?
-                var symbol: String?
-                var size: CGFloat = 16
-                switch key.action {
-                case .char(let value):
-                    text = upper ? value.uppercased() : value
-                    size = 22
-                case .space: text = "space"
-                case .symbols: text = "123"
-                case .altSymbols: text = "#+="
-                case .letters: text = "ABC"
-                case .shift: symbol = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
-                case .delete: symbol = "delete.left"
-                case .clips: symbol = "doc.on.clipboard"
-                case .enter: symbol = returnSymbol
+                if case .char = key.action {
+                    key.label.font = .systemFont(ofSize: 23)
+                } else {
+                    key.label.font = .systemFont(ofSize: 16)
                 }
-                let prominent = key.action == .enter && returnProminent
-                key.view.backgroundColor = normalColor(key)
-                key.view.layer.borderColor = Self.rimColor.resolvedColor(with: traitCollection).cgColor
-                key.icon.tintColor = prominent ? .white : .label
-                key.label.text = text
-                key.label.font = .systemFont(ofSize: size)
-                key.icon.image = symbol.flatMap { UIImage(systemName: $0) }
+                key.icon.contentMode = .center
+                key.icon.preferredSymbolConfiguration = Self.iconConfig
                 switch key.action {
                 case .clips: key.view.accessibilityLabel = "Clips"
                 case .enter: key.view.accessibilityLabel = "Return"
                 case .delete: key.view.accessibilityLabel = "Delete"
                 case .shift: key.view.accessibilityLabel = "Shift"
                 default: break
+                }
+                key.view.addSubview(key.label)
+                key.view.addSubview(key.icon)
+                addSubview(key.view)
+            }
+        }
+        globeButton.isHidden = !showsGlobe
+        restyle()
+        refreshLabels()
+        setNeedsLayout()
+    }
+
+    /// Colours only. Runs when keys are built and when light or dark mode changes.
+    private func restyle() {
+        let rim = Self.rimColor.resolvedColor(with: traitCollection).cgColor
+        for row in rows {
+            for key in row {
+                key.view.backgroundColor = normalColor(key)
+                key.view.layer.borderColor = rim
+                key.icon.tintColor = key.action == .enter && returnProminent ? .white : .label
+            }
+        }
+    }
+
+    /// Text and icons only, so a shift change costs almost nothing.
+    private func refreshLabels() {
+        let upper = page == .letters && shifted
+        for row in rows {
+            for key in row {
+                switch key.action {
+                case .char(let value): key.label.text = upper ? value.uppercased() : value
+                case .space: key.label.text = "space"
+                case .symbols: key.label.text = "123"
+                case .altSymbols: key.label.text = "#+="
+                case .letters: key.label.text = "ABC"
+                case .shift:
+                    key.icon.image = UIImage(systemName: capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift"))
+                case .delete: key.icon.image = UIImage(systemName: "delete.left")
+                case .clips: key.icon.image = UIImage(systemName: "doc.on.clipboard")
+                case .enter: key.icon.image = UIImage(systemName: returnSymbol)
                 }
             }
         }
@@ -264,7 +272,7 @@ final class TypingView: UIView {
         guard !rows.isEmpty, bounds.width > 0 else { return }
         let rowHeight = bounds.height / CGFloat(rows.count)
         let unit = bounds.width / 10
-        let gapY = min(6, rowHeight * 0.1)
+        let gapY = min(4, rowHeight * 0.08)
         for (r, row) in rows.enumerated() {
             let isBottom = r == rows.count - 1
             let total = row.reduce(0) { $0 + $1.units } + (isBottom && showsGlobe ? Self.globeUnits : 0)
@@ -273,14 +281,14 @@ final class TypingView: UIView {
             for (i, key) in row.enumerated() {
                 let width = key.units * unit
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
-                key.view.frame = key.cell.insetBy(dx: 3, dy: gapY)
+                key.view.frame = key.cell.insetBy(dx: 2.5, dy: gapY)
                 key.label.frame = key.view.bounds.insetBy(dx: 2, dy: 0)
                 key.icon.frame = key.view.bounds
                 x += width
                 if isBottom && i == 0 && showsGlobe {
                     let globeWidth = Self.globeUnits * unit
                     globeButton.frame = CGRect(x: x, y: y, width: globeWidth, height: rowHeight)
-                        .insetBy(dx: 3, dy: gapY)
+                        .insetBy(dx: 2.5, dy: gapY)
                     x += globeWidth
                 }
             }
@@ -328,54 +336,42 @@ final class TypingView: UIView {
             let x = min(max(0, frame.midX - width / 2), bounds.width - width)
             bubble.frame = CGRect(x: x, y: y, width: width, height: height)
             bubble.isHidden = false
-        } else if bubble.text == key.label.text {
+            bubbleKey = key
+        } else if bubbleKey === key {
             bubble.isHidden = true
+            bubbleKey = nil
         }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        refreshLabels()   // the rim is a CGColor, so it has to be re-resolved for light and dark
+        restyle()   // the rim is a CGColor, so it has to be re-resolved for light and dark
     }
 
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            // A second finger commits the key the first is still holding, so fast typing never drops a letter.
-            for (other, held) in Array(active) where other !== touch {
-                finish(other, key: held, fire: true)
-            }
             guard let key = key(at: touch.location(in: self)) else { continue }
             active[touch] = key
             setHighlighted(key, true)
+            haptic.impactOccurred(intensity: 0.5)
             switch key.action {
             case .delete: delegate?.typingDeleteBegan()
             case .shift: tapShift()
-            default: break
+            case .clips, .enter: break   // these wait for the finger to lift
+            // Letters go in the moment the finger lands, so a press is never lost or late.
+            default: perform(key.action)
             }
         }
-    }
-
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches {
-            guard let old = active[touch] else { continue }
-            if old.action == .delete || old.action == .shift { continue }
-            let point = touch.location(in: self)
-            // A finger that only drifts a little stays on the key it landed on.
-            if old.cell.insetBy(dx: -10, dy: -12).contains(point) { continue }
-            guard let new = key(at: point), new !== old else { continue }
-            if new.action == .delete || new.action == .shift { continue }
-            setHighlighted(old, false)
-            setHighlighted(new, true)
-            active[touch] = new
-        }
+        haptic.prepare()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             guard let key = active[touch] else { continue }
-            finish(touch, key: key, fire: true)
+            let inside = key.cell.insetBy(dx: -12, dy: -12).contains(touch.location(in: self))
+            finish(touch, key: key, fire: inside)
         }
     }
 
@@ -391,8 +387,8 @@ final class TypingView: UIView {
         setHighlighted(key, false)
         switch key.action {
         case .delete: delegate?.typingDeleteEnded()
-        case .shift: break
-        default: if fire { perform(key.action) }
+        case .clips, .enter: if fire { perform(key.action) }
+        default: break
         }
     }
 

@@ -88,6 +88,8 @@ final class KeyboardViewController: UIInputViewController {
     /// The last few characters typed here. Some apps report the text before the
     /// cursor late or not at all, and this stops shift from switching on at random.
     private var typedTail = ""
+    private var lastOwnEdit: TimeInterval = 0
+    private var autocapType: UITextAutocapitalizationType = .sentences
 
     // MARK: Lifecycle
 
@@ -100,6 +102,8 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         bannerLabel.isHidden = hasFullAccess
+        typedTail = ""
+        lastOwnEdit = 0
         updateAutoShift()
         // Read only the small digest, off the main thread, so the keyboard opens
         // immediately however large the full history has grown.
@@ -114,6 +118,18 @@ final class KeyboardViewController: UIInputViewController {
                 self.captureIfNeeded()   // no-op unless a new copy appeared since
             }
         }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // iOS holds back touches near the screen edges while it checks for its own
+        // swipes, which makes the outer keys feel late. Keys don't need that wait.
+        view.window?.gestureRecognizers?.forEach {
+            $0.delaysTouchesBegan = false
+            $0.delaysTouchesEnded = false
+        }
+        // The host app has the field ready by now, so shift is right from the first key.
+        updateAutoShift()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -145,7 +161,9 @@ final class KeyboardViewController: UIInputViewController {
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
-                self.memoryLabel.text = "Keyboard memory: \(MemoryProbe.footprintText())"
+                if self.showingClips {
+                    self.memoryLabel.text = "Keyboard memory: \(MemoryProbe.footprintText())"
+                }
                 self.captureIfNeeded()
             }
         }
@@ -386,12 +404,17 @@ final class KeyboardViewController: UIInputViewController {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        // Our own keystrokes already set shift; only outside changes need a fresh look.
+        if CACurrentMediaTime() - lastOwnEdit < 0.25 { return }
+        typedTail = ""
         updateAutoShift()
     }
 
-    /// Turns shift on at the start of a sentence, following the text field's own setting.
+    /// Reads the field's settings and the text before the cursor, then sets shift
+    /// and the return key. This talks to the host app, so it never runs per keystroke.
     private func updateAutoShift() {
         let proxy = textDocumentProxy
+        autocapType = proxy.autocapitalizationType ?? .sentences
         switch proxy.returnKeyType ?? .default {
         case .go, .next, .continue, .route, .join:
             typingView.setReturn(symbol: "arrow.right", prominent: true)
@@ -404,42 +427,26 @@ final class KeyboardViewController: UIInputViewController {
         default:
             typingView.setReturn(symbol: "return", prominent: false)
         }
-        var before = proxy.documentContextBeforeInput ?? ""
-        if before.isEmpty && proxy.hasText { before = typedTail }
-        if before.isEmpty && proxy.hasText {
-            // The field has text but the app won't say what is before the cursor: don't guess.
-            typingView.setAutoShift(false)
-            return
-        }
-        let afterSpace = before.last?.isWhitespace ?? true
-        let on: Bool
-        switch proxy.autocapitalizationType ?? .sentences {
-        case .none:
-            on = false
-        case .allCharacters:
-            on = true
-        case .words:
-            on = afterSpace
-        default:
-            let trimmed = before.trimmingCharacters(in: .whitespaces)
-            if trimmed.isEmpty || trimmed.hasSuffix("\n") {
-                on = true
-            } else if let last = trimmed.last {
-                on = afterSpace && ".!?".contains(last)
-            } else {
-                on = false
-            }
-        }
-        typingView.setAutoShift(on)
+        typingView.setAutoShift(wantsShift(after: proxy.documentContextBeforeInput ?? ""))
     }
 
-    @objc private func tabChanged() {
-        switch tabControl.selectedSegmentIndex {
-        case 1: emptyLabel.text = "No favourites yet.\nSwipe a clip and tap Favourite."
-        case 2: emptyLabel.text = "No snippets yet.\nSwipe a clip and tap Snippet."
-        default: emptyLabel.text = "Nothing logged yet.\nCopy something, then open this keyboard."
+    /// Whether the next letter should be a capital, given the text before the cursor.
+    /// An empty string means the start of the field or of a line, so shift goes on.
+    private func wantsShift(after before: String) -> Bool {
+        let afterSpace = before.last?.isWhitespace ?? true
+        switch autocapType {
+        case .none:
+            return false
+        case .allCharacters:
+            return true
+        case .words:
+            return afterSpace
+        default:
+            let trimmed = before.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasSuffix("\n") { return true }
+            guard let last = trimmed.last else { return false }
+            return afterSpace && ".!?".contains(last)
         }
-        applyRows()
     }
 
     @objc private func insertSpace() {
@@ -451,6 +458,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func startDeleting() {
+        lastOwnEdit = CACurrentMediaTime()
         textDocumentProxy.deleteBackward()
         stopDeleting()
         deleteDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
@@ -466,6 +474,7 @@ final class KeyboardViewController: UIInputViewController {
         deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
+                self.lastOwnEdit = CACurrentMediaTime()
                 self.textDocumentProxy.deleteBackward()
             }
         }
@@ -485,25 +494,25 @@ extension KeyboardViewController: TypingViewDelegate {
 
     func typingInsert(_ text: String) {
         let proxy = textDocumentProxy
+        let now = CACurrentMediaTime()
+        lastOwnEdit = now
         if text == " " {
-            let now = CACurrentMediaTime()
-            let before = proxy.documentContextBeforeInput ?? ""
             let quick = now - lastSpaceTime < 0.7
             lastSpaceTime = now
             // Two quick spaces after a word become a full stop, like the stock keyboard.
-            if quick, before.hasSuffix(" "),
-               let previous = before.dropLast().last, previous.isLetter || previous.isNumber {
+            if quick, typedTail.hasSuffix(" "),
+               let previous = typedTail.dropLast().last, previous.isLetter || previous.isNumber {
                 proxy.deleteBackward()
                 proxy.insertText(". ")
                 typedTail = ". "
                 lastSpaceTime = 0
-                updateAutoShift()
+                typingView.setAutoShift(wantsShift(after: typedTail))
                 return
             }
         }
         proxy.insertText(text)
         typedTail = String((typedTail + text).suffix(4))
-        updateAutoShift()
+        typingView.setAutoShift(wantsShift(after: typedTail))
     }
 
     func typingDeleteBegan() {
@@ -512,14 +521,16 @@ extension KeyboardViewController: TypingViewDelegate {
 
     func typingDeleteEnded() {
         typedTail = ""
+        lastOwnEdit = 0
         stopDeleting()
         updateAutoShift()
     }
 
     func typingReturn() {
         typedTail = "\n"
+        lastOwnEdit = CACurrentMediaTime()
         insertReturn()
-        updateAutoShift()
+        typingView.setAutoShift(wantsShift(after: typedTail))
     }
 
     func typingShowClips() {
