@@ -12,6 +12,7 @@ struct HistoryView: View {
     private enum HistoryTab: String, CaseIterable, Identifiable {
         case all = "All"
         case favorites = "Favorites"
+        case snippets = "Snippets"
         var id: String { rawValue }
     }
 
@@ -69,7 +70,12 @@ struct HistoryView: View {
     }
 
     private var list: some View {
-        let shown = tab == .favorites ? results.filter { $0.pinned } : results
+        let shown: [ClipItem]
+        switch tab {
+        case .all: shown = results
+        case .favorites: shown = results.filter { $0.pinned }
+        case .snippets: shown = results.filter { $0.isSnippet }
+        }
         return List {
             let pinned = shown.filter { $0.pinned }
             let recent = shown.filter { !$0.pinned }
@@ -84,7 +90,7 @@ struct HistoryView: View {
                 }
             }
             if shown.isEmpty {
-                Text(query.isEmpty ? "No favourites yet." : "No clips match “\(query)”.")
+                Text(query.isEmpty ? emptyText : "No clips match “\(query)”.")
                     .foregroundStyle(.secondary)
             }
         }
@@ -97,6 +103,14 @@ struct HistoryView: View {
             .padding(.horizontal)
             .padding(.vertical, 6)
             .background(.bar)
+        }
+    }
+
+    private var emptyText: String {
+        switch tab {
+        case .all: return "Nothing logged yet."
+        case .favorites: return "No favourites yet."
+        case .snippets: return "No snippets yet. Swipe a clip and tap Snippet."
         }
     }
 
@@ -125,6 +139,12 @@ struct HistoryView: View {
         }
         .buttonStyle(.plain)
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            Button {
+                model.toggleSnippet(item)
+            } label: {
+                Label(item.isSnippet ? "Unsnippet" : "Snippet", systemImage: "text.badge.star")
+            }
+            .tint(.indigo)
             Button(role: .destructive) {
                 model.delete(item)
             } label: {

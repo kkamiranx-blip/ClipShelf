@@ -46,6 +46,7 @@ final class KeyboardViewController: UIInputViewController {
         var sections: [ClipSection] = []
         /// The same rows, favourites only.
         var favoriteSections: [ClipSection] = []
+        var snippetSections: [ClipSection] = []
     }
 
     private var snapshot = Snapshot()
@@ -58,11 +59,14 @@ final class KeyboardViewController: UIInputViewController {
     private var pendingReload = false
 
     private let bannerLabel = UILabel()
-    private let tabControl = UISegmentedControl(items: ["All", "Favorites"])
-    /// Which list the table shows. Both lists are built together, so switching is instant.
-    private var favoritesOnly = false
+    private let tabControl = UISegmentedControl(items: ["All", "Favorites", "Snippets"])
+    /// Which list the table shows. All lists are built together, so switching is instant.
     private var activeSections: [ClipSection] {
-        favoritesOnly ? snapshot.favoriteSections : snapshot.sections
+        switch tabControl.selectedSegmentIndex {
+        case 1: return snapshot.favoriteSections
+        case 2: return snapshot.snippetSections
+        default: return snapshot.sections
+        }
     }
     private let memoryLabel = UILabel()
     private let emptyLabel = UILabel()
@@ -231,6 +235,10 @@ final class KeyboardViewController: UIInputViewController {
         if !favouriteRows.isEmpty {
             snap.favoriteSections = [ClipSection(title: "Favourites", indices: favouriteRows)]
         }
+        let snippetRows = entries.indices.filter { entries[$0].snippet == true }
+        if !snippetRows.isEmpty {
+            snap.snippetSections = [ClipSection(title: "Snippets", indices: snippetRows)]
+        }
         return snap
     }
 
@@ -340,10 +348,11 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: Keys
 
     @objc private func tabChanged() {
-        favoritesOnly = tabControl.selectedSegmentIndex == 1
-        emptyLabel.text = favoritesOnly
-            ? "No favourites yet.\nSwipe a clip and tap Favourite."
-            : "Nothing logged yet.\nCopy something, then open this keyboard."
+        switch tabControl.selectedSegmentIndex {
+        case 1: emptyLabel.text = "No favourites yet.\nSwipe a clip and tap Favourite."
+        case 2: emptyLabel.text = "No snippets yet.\nSwipe a clip and tap Snippet."
+        default: emptyLabel.text = "Nothing logged yet.\nCopy something, then open this keyboard."
+        }
         applyRows()
     }
 
@@ -468,12 +477,18 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
             self.mutate { $0.remove(id: item.id) }
             done(true)
         }
+        let snippet = UIContextualAction(style: .normal, title: item.snippet == true ? "Unsnippet" : "Snippet") { [weak self] _, _, done in
+            guard let self = self else { return done(false) }
+            self.mutate { $0.toggleSnippet(id: item.id) }
+            done(true)
+        }
+        snippet.backgroundColor = .systemIndigo
         let favourite = UIContextualAction(style: .normal, title: item.pinned ? "Unfavourite" : "Favourite") { [weak self] _, _, done in
             guard let self = self else { return done(false) }
             self.mutate { $0.togglePin(id: item.id) }
             done(true)
         }
         favourite.backgroundColor = .systemYellow
-        return UISwipeActionsConfiguration(actions: [delete, favourite])
+        return UISwipeActionsConfiguration(actions: [delete, favourite, snippet])
     }
 }

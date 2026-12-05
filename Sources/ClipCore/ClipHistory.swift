@@ -6,6 +6,10 @@ struct ClipItem: Codable, Identifiable, Equatable {
     var text: String
     var createdAt: Date
     var pinned: Bool
+    /// Saved snippets never expire. Optional so older history files still decode.
+    var snippet: Bool?
+
+    var isSnippet: Bool { snippet ?? false }
 
     init(id: UUID = UUID(), text: String, createdAt: Date = Date(), pinned: Bool = false) {
         self.id = id
@@ -29,6 +33,7 @@ struct ClipDigestEntry: Codable, Equatable {
     var pinned: Bool
     var isURL: Bool
     var truncated: Bool
+    var snippet: Bool?
 }
 
 struct ClipDigest: Codable, Equatable {
@@ -53,7 +58,8 @@ extension ClipHistory {
             let truncated = item.text.count > textCap
             let text = truncated ? String(item.text.prefix(textCap)) : item.text
             return ClipDigestEntry(id: item.id, text: text, createdAt: item.createdAt,
-                                   pinned: item.pinned, isURL: item.looksLikeURL, truncated: truncated)
+                                   pinned: item.pinned, isURL: item.looksLikeURL, truncated: truncated,
+                                   snippet: item.isSnippet)
         }
         return ClipDigest(lastSeenChangeCount: lastSeenChangeCount, items: Array(entries))
     }
@@ -155,6 +161,11 @@ struct ClipHistory: Codable, Equatable {
         lastSeenChangeCount = changeCount
         guard let text = text else { return false }
         return add(text, now: now)
+    }
+
+    mutating func toggleSnippet(id: UUID) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].snippet = !items[index].isSnippet
     }
 
     mutating func togglePin(id: UUID) {

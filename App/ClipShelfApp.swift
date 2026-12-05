@@ -68,9 +68,14 @@ final class HistoryModel: ObservableObject {
 
     func copy(_ item: ClipItem) {
         UIPasteboard.general.string = item.text
+        UISelectionFeedbackGenerator().selectionChanged()
         let changeCount = UIPasteboard.general.changeCount
         apply { $0.markSeen(changeCount: changeCount) }
         toast = "Copied"
+    }
+
+    func toggleSnippet(_ item: ClipItem) {
+        apply { $0.toggleSnippet(id: item.id) }
     }
 
     func togglePin(_ item: ClipItem) {
