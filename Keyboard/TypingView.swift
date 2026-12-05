@@ -75,7 +75,7 @@ final class TypingView: UIView {
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)
     }
     private static let cornerRadius: CGFloat = 9
-    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
     private static let specialColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(white: 1, alpha: 0.11)
@@ -96,7 +96,7 @@ final class TypingView: UIView {
         bubble.isHidden = true
         bubble.textAlignment = .center
         bubble.textColor = .label
-        bubble.font = .systemFont(ofSize: 34)
+        bubble.font = .systemFont(ofSize: 28)
         bubble.backgroundColor = UIColor { traits in
             traits.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white
         }
@@ -229,7 +229,7 @@ final class TypingView: UIView {
                 switch key.action {
                 case .char(let value):
                     text = upper ? value.uppercased() : value
-                    size = 25
+                    size = 22
                 case .space: text = "space"
                 case .symbols: text = "123"
                 case .altSymbols: text = "#+="
@@ -321,8 +321,8 @@ final class TypingView: UIView {
         if on {
             bubble.text = key.label.text
             let frame = key.view.frame
-            let width = frame.width + 14
-            let height = frame.height + 10
+            let width = frame.width + 8
+            let height = frame.height + 4
             // Sits above the key; the top row has no room above, so it covers the key instead.
             let y = max(0, frame.minY - height + 6)
             let x = min(max(0, frame.midX - width / 2), bounds.width - width)
@@ -361,7 +361,10 @@ final class TypingView: UIView {
         for touch in touches {
             guard let old = active[touch] else { continue }
             if old.action == .delete || old.action == .shift { continue }
-            guard let new = key(at: touch.location(in: self)), new !== old else { continue }
+            let point = touch.location(in: self)
+            // A finger that only drifts a little stays on the key it landed on.
+            if old.cell.insetBy(dx: -10, dy: -12).contains(point) { continue }
+            guard let new = key(at: point), new !== old else { continue }
             if new.action == .delete || new.action == .shift { continue }
             setHighlighted(old, false)
             setHighlighted(new, true)

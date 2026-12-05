@@ -9,6 +9,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let cellID = "clip"
     private static let panelHeight: CGFloat = 290
+    /// Five rows of keys at about the stock keyboard's row height.
+    private static let typingHeight: CGFloat = 262
     private static let compactPanelHeight: CGFloat = 190
     /// Characters read from each clip to build its heading and preview. Only
     /// this much is ever shown in the keyboard, so the rest is never processed.
@@ -83,6 +85,9 @@ final class KeyboardViewController: UIInputViewController {
     /// Everything that belongs to the clip list, hidden while typing.
     private var clipViews: [UIView] = []
     private var lastSpaceTime: TimeInterval = 0
+    /// The last few characters typed here. Some apps report the text before the
+    /// cursor late or not at all, and this stops shift from switching on at random.
+    private var typedTail = ""
 
     // MARK: Lifecycle
 
@@ -127,8 +132,9 @@ final class KeyboardViewController: UIInputViewController {
 
     /// iPhone in landscape has a compact height; a 290 pt panel would cover the field.
     private func updatePanelHeight() {
+        let regular = showingClips ? Self.panelHeight : Self.typingHeight
         heightConstraint?.constant = traitCollection.verticalSizeClass == .compact
-            ? Self.compactPanelHeight : Self.panelHeight
+            ? Self.compactPanelHeight : regular
     }
 
     // MARK: Clipboard capture
@@ -375,6 +381,7 @@ final class KeyboardViewController: UIInputViewController {
     private func applyMode() {
         for view in clipViews { view.isHidden = !showingClips }
         typingView.isHidden = showingClips
+        updatePanelHeight()
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -397,7 +404,13 @@ final class KeyboardViewController: UIInputViewController {
         default:
             typingView.setReturn(symbol: "return", prominent: false)
         }
-        let before = proxy.documentContextBeforeInput ?? ""
+        var before = proxy.documentContextBeforeInput ?? ""
+        if before.isEmpty && proxy.hasText { before = typedTail }
+        if before.isEmpty && proxy.hasText {
+            // The field has text but the app won't say what is before the cursor: don't guess.
+            typingView.setAutoShift(false)
+            return
+        }
         let afterSpace = before.last?.isWhitespace ?? true
         let on: Bool
         switch proxy.autocapitalizationType ?? .sentences {
@@ -482,12 +495,14 @@ extension KeyboardViewController: TypingViewDelegate {
                let previous = before.dropLast().last, previous.isLetter || previous.isNumber {
                 proxy.deleteBackward()
                 proxy.insertText(". ")
+                typedTail = ". "
                 lastSpaceTime = 0
                 updateAutoShift()
                 return
             }
         }
         proxy.insertText(text)
+        typedTail = String((typedTail + text).suffix(4))
         updateAutoShift()
     }
 
@@ -496,11 +511,13 @@ extension KeyboardViewController: TypingViewDelegate {
     }
 
     func typingDeleteEnded() {
+        typedTail = ""
         stopDeleting()
         updateAutoShift()
     }
 
     func typingReturn() {
+        typedTail = "\n"
         insertReturn()
         updateAutoShift()
     }
