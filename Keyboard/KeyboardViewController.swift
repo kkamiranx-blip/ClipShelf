@@ -449,6 +449,15 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    @objc private func tabChanged() {
+        switch tabControl.selectedSegmentIndex {
+        case 1: emptyLabel.text = "No favourites yet.\nSwipe a clip and tap Favourite."
+        case 2: emptyLabel.text = "No snippets yet.\nSwipe a clip and tap Snippet."
+        default: emptyLabel.text = "Nothing logged yet.\nCopy something, then open this keyboard."
+        }
+        applyRows()
+    }
+
     @objc private func insertSpace() {
         textDocumentProxy.insertText(" ")
     }
