@@ -385,6 +385,18 @@ final class KeyboardViewController: UIInputViewController {
     /// Turns shift on at the start of a sentence, following the text field's own setting.
     private func updateAutoShift() {
         let proxy = textDocumentProxy
+        switch proxy.returnKeyType ?? .default {
+        case .go, .next, .continue, .route, .join:
+            typingView.setReturn(symbol: "arrow.right", prominent: true)
+        case .send:
+            typingView.setReturn(symbol: "arrow.up", prominent: true)
+        case .search, .google, .yahoo:
+            typingView.setReturn(symbol: "magnifyingglass", prominent: true)
+        case .done:
+            typingView.setReturn(symbol: "checkmark", prominent: true)
+        default:
+            typingView.setReturn(symbol: "return", prominent: false)
+        }
         let before = proxy.documentContextBeforeInput ?? ""
         let afterSpace = before.last?.isWhitespace ?? true
         let on: Bool

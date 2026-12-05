@@ -60,15 +60,26 @@ final class TypingView: UIView {
     private var rows: [[Key]] = []
     private var active: [UITouch: Key] = [:]
 
+    /// The enlarged letter shown above a pressed key. One view, reused for every key.
+    private let bubble = UILabel()
+    private var returnSymbol = "return"
+    private var returnProminent = false
+
     private static let globeUnits: CGFloat = 1.25
 
     private static let letterColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.30) : .white
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.24) : UIColor(white: 1, alpha: 0.92)
     }
+    /// A thin light rim, so each key reads as a glass tile rather than a flat block.
+    private static let rimColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)
+    }
+    private static let cornerRadius: CGFloat = 9
+    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
     private static let specialColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.12)
-            : UIColor(red: 0.67, green: 0.70, blue: 0.74, alpha: 1)
+            ? UIColor(white: 1, alpha: 0.11)
+            : UIColor(red: 0.62, green: 0.65, blue: 0.70, alpha: 0.55)
     }
 
     override init(frame: CGRect) {
@@ -78,15 +89,45 @@ final class TypingView: UIView {
         globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
         globeButton.tintColor = .label
         globeButton.backgroundColor = Self.specialColor
-        globeButton.layer.cornerRadius = 5
+        globeButton.layer.cornerRadius = Self.cornerRadius
+        globeButton.layer.cornerCurve = .continuous
+        globeButton.setPreferredSymbolConfiguration(Self.iconConfig, forImageIn: .normal)
+
+        bubble.isHidden = true
+        bubble.textAlignment = .center
+        bubble.textColor = .label
+        bubble.font = .systemFont(ofSize: 34)
+        bubble.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white
+        }
+        bubble.layer.cornerRadius = 11
+        bubble.layer.cornerCurve = .continuous
+        bubble.layer.masksToBounds = true
+        bubble.layer.zPosition = 10
         globeButton.accessibilityLabel = "Next keyboard"
         globeButton.isHidden = true
         addSubview(globeButton)
+        addSubview(bubble)
         rebuild()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    // MARK: Return key
+
+    /// Matches the return key to the text field: a tinted key for Send, Go, Search and the like.
+    func setReturn(symbol: String, prominent: Bool) {
+        guard symbol != returnSymbol || prominent != returnProminent else { return }
+        returnSymbol = symbol
+        returnProminent = prominent
+        refreshLabels()
+    }
+
+    private func normalColor(_ key: Key) -> UIColor {
+        if key.action == .enter && returnProminent { return .systemBlue }
+        return key.isSpecial ? Self.specialColor : Self.letterColor
     }
 
     // MARK: Shift
@@ -152,13 +193,16 @@ final class TypingView: UIView {
     private func rebuild() {
         // Keys are about to be replaced, so let go of any finger still holding one.
         for (touch, key) in Array(active) { finish(touch, key: key, fire: false) }
+        bubble.isHidden = true
         for row in rows { for key in row { key.view.removeFromSuperview() } }
         rows = makeRows()
         for row in rows {
             for key in row {
                 key.view.isUserInteractionEnabled = false
-                key.view.layer.cornerRadius = 5
-                key.view.backgroundColor = key.isSpecial ? Self.specialColor : Self.letterColor
+                key.view.layer.cornerRadius = Self.cornerRadius
+                key.view.layer.cornerCurve = .continuous
+                key.view.layer.borderWidth = 0.5
+                key.icon.preferredSymbolConfiguration = Self.iconConfig
                 key.label.textAlignment = .center
                 key.label.textColor = .label
                 key.label.adjustsFontSizeToFitWidth = true
@@ -185,7 +229,7 @@ final class TypingView: UIView {
                 switch key.action {
                 case .char(let value):
                     text = upper ? value.uppercased() : value
-                    size = 22
+                    size = 25
                 case .space: text = "space"
                 case .symbols: text = "123"
                 case .altSymbols: text = "#+="
@@ -193,8 +237,12 @@ final class TypingView: UIView {
                 case .shift: symbol = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
                 case .delete: symbol = "delete.left"
                 case .clips: symbol = "doc.on.clipboard"
-                case .enter: symbol = "return"
+                case .enter: symbol = returnSymbol
                 }
+                let prominent = key.action == .enter && returnProminent
+                key.view.backgroundColor = normalColor(key)
+                key.view.layer.borderColor = Self.rimColor.resolvedColor(with: traitCollection).cgColor
+                key.icon.tintColor = prominent ? .white : .label
                 key.label.text = text
                 key.label.font = .systemFont(ofSize: size)
                 key.icon.image = symbol.flatMap { UIImage(systemName: $0) }
@@ -216,7 +264,7 @@ final class TypingView: UIView {
         guard !rows.isEmpty, bounds.width > 0 else { return }
         let rowHeight = bounds.height / CGFloat(rows.count)
         let unit = bounds.width / 10
-        let gapY = min(5, rowHeight * 0.11)
+        let gapY = min(6, rowHeight * 0.1)
         for (r, row) in rows.enumerated() {
             let isBottom = r == rows.count - 1
             let total = row.reduce(0) { $0 + $1.units } + (isBottom && showsGlobe ? Self.globeUnits : 0)
@@ -264,9 +312,30 @@ final class TypingView: UIView {
     }
 
     private func setHighlighted(_ key: Key, _ on: Bool) {
-        let normal = key.isSpecial ? Self.specialColor : Self.letterColor
         let pressed = key.isSpecial ? Self.letterColor : Self.specialColor
-        key.view.backgroundColor = on ? pressed : normal
+        key.view.backgroundColor = on ? pressed : normalColor(key)
+        guard case .char = key.action else {
+            if on { bubble.isHidden = true }
+            return
+        }
+        if on {
+            bubble.text = key.label.text
+            let frame = key.view.frame
+            let width = frame.width + 14
+            let height = frame.height + 10
+            // Sits above the key; the top row has no room above, so it covers the key instead.
+            let y = max(0, frame.minY - height + 6)
+            let x = min(max(0, frame.midX - width / 2), bounds.width - width)
+            bubble.frame = CGRect(x: x, y: y, width: width, height: height)
+            bubble.isHidden = false
+        } else if bubble.text == key.label.text {
+            bubble.isHidden = true
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        refreshLabels()   // the rim is a CGColor, so it has to be re-resolved for light and dark
     }
 
     // MARK: Touches
