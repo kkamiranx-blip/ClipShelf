@@ -1,7 +1,8 @@
 import UIKit
 
-/// The ClipShelf keyboard: a panel of logged copies instead of letter keys.
-/// Tapping a row types that text at the cursor through the text document proxy,
+/// The ClipShelf keyboard: a full typing keyboard with a clips key where the
+/// stock keyboard keeps dictation. That key swaps the letters for the clip list.
+/// Tapping a clip types that text at the cursor through the text document proxy,
 /// which is ordinary keyboard input, so inserting never raises a paste prompt.
 /// (Reading the clipboard to log it is a separate matter: iOS may ask once.)
 final class KeyboardViewController: UIInputViewController {
@@ -75,8 +76,13 @@ final class KeyboardViewController: UIInputViewController {
     private let spaceButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
     private let returnButton = UIButton(type: .system)
-    /// Sits where the stock keyboard's dictation key is: cycles All / Favorites / Snippets.
+    /// In the clip list, this key goes back to the letters.
     private let clipsButton = UIButton(type: .system)
+    private let typingView = TypingView()
+    private var showingClips = false
+    /// Everything that belongs to the clip list, hidden while typing.
+    private var clipViews: [UIView] = []
+    private var lastSpaceTime: TimeInterval = 0
 
     // MARK: Lifecycle
 
@@ -89,6 +95,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         bannerLabel.isHidden = hasFullAccess
+        updateAutoShift()
         // Read only the small digest, off the main thread, so the keyboard opens
         // immediately however large the full history has grown.
         ioQueue.async { [weak self] in
@@ -113,6 +120,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillLayoutSubviews() {
         globeButton.isHidden = !needsInputModeSwitchKey
+        typingView.showsGlobe = needsInputModeSwitchKey
         updatePanelHeight()
         super.viewWillLayoutSubviews()
     }
@@ -294,8 +302,11 @@ final class KeyboardViewController: UIInputViewController {
         spaceButton.setTitle("space", for: .normal)
         spaceButton.addTarget(self, action: #selector(insertSpace), for: .touchUpInside)
 
-        styleKey(clipsButton, symbol: "doc.on.clipboard", label: "Clips")
-        clipsButton.addTarget(self, action: #selector(cycleClipTab), for: .touchUpInside)
+        styleKey(clipsButton, symbol: "keyboard", label: "Letters")
+        clipsButton.addTarget(self, action: #selector(showTyping), for: .touchUpInside)
+
+        typingView.delegate = self
+        typingView.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
 
         styleKey(deleteButton, symbol: "delete.left", label: "Delete")
         deleteButton.addTarget(self, action: #selector(startDeleting), for: .touchDown)
@@ -314,11 +325,13 @@ final class KeyboardViewController: UIInputViewController {
         memoryLabel.textAlignment = .right
         tabControl.selectedSegmentIndex = 0
         tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
-        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tabControl, tableView, keyRow])
+        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tabControl, tableView, keyRow, typingView])
         column.axis = .vertical
         column.spacing = 6
         column.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(column)
+        clipViews = [memoryLabel, tabControl, tableView, keyRow]
+        applyMode()
 
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
@@ -353,9 +366,46 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: Keys
 
-    @objc private func cycleClipTab() {
-        tabControl.selectedSegmentIndex = (tabControl.selectedSegmentIndex + 1) % tabControl.numberOfSegments
-        tabChanged()
+    @objc private func showTyping() {
+        showingClips = false
+        applyMode()
+        updateAutoShift()
+    }
+
+    private func applyMode() {
+        for view in clipViews { view.isHidden = !showingClips }
+        typingView.isHidden = showingClips
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        updateAutoShift()
+    }
+
+    /// Turns shift on at the start of a sentence, following the text field's own setting.
+    private func updateAutoShift() {
+        let proxy = textDocumentProxy
+        let before = proxy.documentContextBeforeInput ?? ""
+        let afterSpace = before.last?.isWhitespace ?? true
+        let on: Bool
+        switch proxy.autocapitalizationType ?? .sentences {
+        case .none:
+            on = false
+        case .allCharacters:
+            on = true
+        case .words:
+            on = afterSpace
+        default:
+            let trimmed = before.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasSuffix("\n") {
+                on = true
+            } else if let last = trimmed.last {
+                on = afterSpace && ".!?".contains(last)
+            } else {
+                on = false
+            }
+        }
+        typingView.setAutoShift(on)
     }
 
     @objc private func tabChanged() {
@@ -401,6 +451,51 @@ final class KeyboardViewController: UIInputViewController {
         deleteDelayTimer = nil
         deleteRepeatTimer?.invalidate()
         deleteRepeatTimer = nil
+    }
+}
+
+// MARK: - Typing keys
+
+extension KeyboardViewController: TypingViewDelegate {
+
+    func typingInsert(_ text: String) {
+        let proxy = textDocumentProxy
+        if text == " " {
+            let now = CACurrentMediaTime()
+            let before = proxy.documentContextBeforeInput ?? ""
+            let quick = now - lastSpaceTime < 0.7
+            lastSpaceTime = now
+            // Two quick spaces after a word become a full stop, like the stock keyboard.
+            if quick, before.hasSuffix(" "),
+               let previous = before.dropLast().last, previous.isLetter || previous.isNumber {
+                proxy.deleteBackward()
+                proxy.insertText(". ")
+                lastSpaceTime = 0
+                updateAutoShift()
+                return
+            }
+        }
+        proxy.insertText(text)
+        updateAutoShift()
+    }
+
+    func typingDeleteBegan() {
+        startDeleting()
+    }
+
+    func typingDeleteEnded() {
+        stopDeleting()
+        updateAutoShift()
+    }
+
+    func typingReturn() {
+        insertReturn()
+        updateAutoShift()
+    }
+
+    func typingShowClips() {
+        showingClips = true
+        applyMode()
     }
 }
 
