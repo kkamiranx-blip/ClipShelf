@@ -28,7 +28,7 @@ struct HistoryView: View {
                     list
                 }
             }
-            .navigationTitle("ClipShelf")
+            .navigationTitle(model.history.items.isEmpty ? "ClipShelf" : "ClipShelf · \(model.history.items.count)")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
