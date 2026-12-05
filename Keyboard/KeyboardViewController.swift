@@ -274,7 +274,8 @@ final class KeyboardViewController: UIInputViewController {
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 64
         tableView.backgroundView = emptyLabel
-        tableView.separatorInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        tableView.separatorStyle = .none
+        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0)
 
         styleKey(globeButton, symbol: "globe", label: "Next keyboard")
         globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
@@ -423,6 +424,12 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
             content.imageProperties.tintColor = .systemYellow
         }
         cell.contentConfiguration = content
+        // Card look: a rounded tile per clip, with a coloured stripe for its type.
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = .tertiarySystemFill
+        background.cornerRadius = 12
+        background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6)
+        cell.backgroundConfiguration = background
         cell.backgroundColor = .clear
         return cell
     }
