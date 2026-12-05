@@ -75,6 +75,8 @@ final class KeyboardViewController: UIInputViewController {
     private let spaceButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
     private let returnButton = UIButton(type: .system)
+    /// Sits where the stock keyboard's dictation key is: cycles All / Favorites / Snippets.
+    private let clipsButton = UIButton(type: .system)
 
     // MARK: Lifecycle
 
@@ -292,6 +294,9 @@ final class KeyboardViewController: UIInputViewController {
         spaceButton.setTitle("space", for: .normal)
         spaceButton.addTarget(self, action: #selector(insertSpace), for: .touchUpInside)
 
+        styleKey(clipsButton, symbol: "doc.on.clipboard", label: "Clips")
+        clipsButton.addTarget(self, action: #selector(cycleClipTab), for: .touchUpInside)
+
         styleKey(deleteButton, symbol: "delete.left", label: "Delete")
         deleteButton.addTarget(self, action: #selector(startDeleting), for: .touchDown)
         deleteButton.addTarget(self, action: #selector(stopDeleting),
@@ -300,7 +305,7 @@ final class KeyboardViewController: UIInputViewController {
         styleKey(returnButton, symbol: "return", label: "Return")
         returnButton.addTarget(self, action: #selector(insertReturn), for: .touchUpInside)
 
-        let keyRow = UIStackView(arrangedSubviews: [globeButton, spaceButton, deleteButton, returnButton])
+        let keyRow = UIStackView(arrangedSubviews: [globeButton, spaceButton, clipsButton, deleteButton, returnButton])
         keyRow.axis = .horizontal
         keyRow.spacing = 6
 
@@ -323,6 +328,7 @@ final class KeyboardViewController: UIInputViewController {
             keyRow.heightAnchor.constraint(equalToConstant: 44),
             globeButton.widthAnchor.constraint(equalToConstant: 48),
             deleteButton.widthAnchor.constraint(equalToConstant: 48),
+            clipsButton.widthAnchor.constraint(equalToConstant: 48),
             returnButton.widthAnchor.constraint(equalToConstant: 72),
         ])
 
@@ -346,6 +352,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     // MARK: Keys
+
+    @objc private func cycleClipTab() {
+        tabControl.selectedSegmentIndex = (tabControl.selectedSegmentIndex + 1) % tabControl.numberOfSegments
+        tabChanged()
+    }
 
     @objc private func tabChanged() {
         switch tabControl.selectedSegmentIndex {
