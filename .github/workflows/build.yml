@@ -4,16 +4,28 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (macos-latest is Apple silicon)
+        default: macos-15-intel
 
 permissions:
   contents: write
 
 jobs:
   build:
-    runs-on: macos-latest
+    # GitHub's Apple-silicon runners are short of capacity, so Intel is the default.
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode 26
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          echo "Using ${XCODE:-default Xcode}"
+          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          xcodebuild -version
 
       - name: Unit-test the storage logic
         run: swift test
