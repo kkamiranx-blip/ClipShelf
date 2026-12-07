@@ -125,6 +125,18 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(history.items.map(\.text), ["c"])
     }
 
+    func testEmojiParseKeepsOnlyEmojiOnce() {
+        XCTAssertEqual(EmojiPins.parse("a1 😂😂 ❤️, 👍🏽 ok ☕️"), ["😂", "❤️", "👍🏽", "☕️"])
+        XCTAssertEqual(EmojiPins.parse("hello 123 #"), [])
+    }
+
+    func testEmojiPinsSaveAndLoad() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertEqual(EmojiPins.load(from: directory), [])
+        EmojiPins.save(["🔥", "✅"], to: directory)
+        XCTAssertEqual(EmojiPins.load(from: directory), ["🔥", "✅"])
+    }
+
     func testClearKeepsSnippets() {
         var history = ClipHistory()
         history.add("a"); history.add("b"); history.add("c")

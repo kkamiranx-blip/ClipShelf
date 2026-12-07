@@ -89,9 +89,9 @@ final class TypingView: UIView {
 
     // MARK: Look
 
-    /// Measured from the iOS 26 keyboard: about 5.5 pt between keys and 11 pt between rows.
-    private static let gapX: CGFloat = 3.25
-    private static let rowGapFraction: CGFloat = 0.22
+    /// Tight gaps: 4 pt between keys and about 6.5 pt between rows.
+    private static let gapX: CGFloat = 2
+    private static let rowGapFraction: CGFloat = 0.13
     private static let sideMargin: CGFloat = 3
     private static let cornerRadius: CGFloat = 7.5
     /// The number row is a little shorter than the letter rows.
@@ -110,9 +110,9 @@ final class TypingView: UIView {
             ? UIColor(white: 1, alpha: 0.36)
             : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
     }
-    private static let letterFont = UIFont.systemFont(ofSize: 21.5, weight: .regular)
-    private static let wordFont = UIFont.systemFont(ofSize: 15, weight: .regular)
-    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 16.5, weight: .regular)
+    private static let letterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
+    private static let wordFont = UIFont.systemFont(ofSize: 16, weight: .regular)
+    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
 
     override init(frame: CGRect) {
         super.init(frame: frame)

@@ -10,6 +10,7 @@ struct SettingsView: View {
     @State private var copiedDiagnostics = false
     @State private var selfTestResults: [SelfTest.Result] = []
     @State private var footprint: String?
+    @State private var fixedEmoji = ""
 
     /// Collected once when the section appears, not on every redraw.
     @State private var diagnostics: [Diagnostics.Row] = []
@@ -30,6 +31,24 @@ struct SettingsView: View {
                     Text("History")
                 } footer: {
                     Text("Pinned clips are never removed. \(model.history.items.count) stored now.")
+                }
+
+                Section {
+                    TextField("Type your emoji here", text: $fixedEmoji)
+                        .onChange(of: fixedEmoji) { text in
+                            EmojiPins.save(EmojiPins.parse(text), to: model.location.directory)
+                        }
+                        .onAppear {
+                            fixedEmoji = EmojiPins.load(from: model.location.directory).joined()
+                        }
+                } header: {
+                    Text("Fixed emoji")
+                } footer: {
+                    if model.location.isShared {
+                        Text("These always come first in the keyboard's emoji bar, in this order. In the keyboard you can also touch and hold any emoji to pin or unpin it.")
+                    } else {
+                        Text("The app and keyboard are not sharing storage on this install, so set fixed emoji in the keyboard instead: touch and hold any emoji in the emoji bar and choose Pin.")
+                    }
                 }
 
                 Section {

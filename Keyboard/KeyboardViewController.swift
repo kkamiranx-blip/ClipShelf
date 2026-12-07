@@ -597,19 +597,60 @@ final class KeyboardViewController: UIInputViewController {
         emojiButton.accessibilityLabel = on ? "Word suggestions" : "Emoji bar"
     }
 
-    /// Recently used emoji first, then a starter set.
+    /// The user's fixed emoji first, in their order, then recently used ones and a starter set.
     private func buildEmojiBar() {
         emojiStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let pinned = EmojiPins.load(from: location.directory)
         var seen = Set<String>()
-        for emoji in recentEmoji + Self.starterEmoji where seen.insert(emoji).inserted {
+        func add(_ emoji: String, isPinned: Bool) {
+            guard seen.insert(emoji).inserted else { return }
             let button = UIButton(type: .custom)
             button.setTitle(emoji, for: .normal)
             button.titleLabel?.font = .systemFont(ofSize: 24)
             button.widthAnchor.constraint(equalToConstant: 38).isActive = true
             button.addTarget(self, action: #selector(emojiTapped(_:)), for: .touchUpInside)
+            // Touch and hold for the menu.
+            var actions: [UIAction] = []
+            if isPinned {
+                actions.append(UIAction(title: "Move to Front", image: UIImage(systemName: "arrow.left.to.line")) { [weak self] _ in
+                    self?.changePins { $0.removeAll { $0 == emoji }; $0.insert(emoji, at: 0) }
+                })
+                actions.append(UIAction(title: "Unpin", image: UIImage(systemName: "pin.slash")) { [weak self] _ in
+                    self?.changePins { $0.removeAll { $0 == emoji } }
+                })
+            } else {
+                actions.append(UIAction(title: "Pin", image: UIImage(systemName: "pin")) { [weak self] _ in
+                    self?.changePins { $0.append(emoji) }
+                })
+            }
+            button.menu = UIMenu(children: actions)
             emojiStack.addArrangedSubview(button)
         }
+        pinned.forEach { add($0, isPinned: true) }
+        if !pinned.isEmpty {
+            let gap = UIView()
+            gap.widthAnchor.constraint(equalToConstant: 9).isActive = true
+            let line = UIView()
+            line.backgroundColor = .separator
+            line.translatesAutoresizingMaskIntoConstraints = false
+            gap.addSubview(line)
+            NSLayoutConstraint.activate([
+                line.widthAnchor.constraint(equalToConstant: 0.5),
+                line.heightAnchor.constraint(equalToConstant: 18),
+                line.centerXAnchor.constraint(equalTo: gap.centerXAnchor),
+                line.centerYAnchor.constraint(equalTo: gap.centerYAnchor),
+            ])
+            emojiStack.addArrangedSubview(gap)
+        }
+        for emoji in recentEmoji + Self.starterEmoji { add(emoji, isPinned: false) }
         emojiScroll.contentOffset = .zero
+    }
+
+    private func changePins(_ body: (inout [String]) -> Void) {
+        var pins = EmojiPins.load(from: location.directory)
+        body(&pins)
+        EmojiPins.save(pins, to: location.directory)
+        buildEmojiBar()
     }
 
     @objc private func emojiTapped(_ sender: UIButton) {
