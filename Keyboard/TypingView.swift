@@ -1,30 +1,33 @@
+import AudioToolbox
 import UIKit
 
 @MainActor
 protocol TypingViewDelegate: AnyObject {
     func typingInsert(_ text: String)
+    func typingSpace()
     func typingDeleteBegan()
     func typingDeleteEnded()
     func typingReturn()
-    func typingShowClips()
+    /// Space-bar drag: move the cursor by this many characters.
+    func typingMoveCursor(by offset: Int)
+    func typingCursorMoveEnded()
 }
 
-/// The typing keys: a number row, three letter or symbol rows, and a bottom row
-/// with the clips key where the stock keyboard keeps dictation.
+/// The typing keys, laid out and coloured like the iOS 26 system keyboard.
 ///
 /// One view handles every touch itself instead of using a button per key. That
 /// keeps memory low and lets a touch that lands between keys go to the nearest one.
 final class TypingView: UIView {
 
     enum Action: Equatable {
-        case char(String), shift, delete, symbols, altSymbols, letters, space, clips, enter
+        case char(String), shift, delete, symbols, altSymbols, letters, space, enter
     }
 
     private enum Page { case letters, symbols, altSymbols }
 
     private final class Key {
         let action: Action
-        /// Width in tenths of the keyboard width.
+        /// Width in tenths of the usable keyboard width.
         let units: CGFloat
         let view = UIView()
         let label = UILabel()
@@ -52,64 +55,83 @@ final class TypingView: UIView {
     var showsGlobe = false {
         didSet { if oldValue != showsGlobe { rebuild() } }
     }
+    var showsNumberRow = true {
+        didSet { if oldValue != showsNumberRow { rebuild() } }
+    }
+    var hapticsOn = true
+    var clicksOn = true
+    /// The small language tag in the corner of the space bar.
+    var languageTag = "EN" {
+        didSet { spaceTag.text = languageTag }
+    }
 
     private var page = Page.letters
     private var shifted = false
     private var capsLock = false
     private var lastShiftTap: TimeInterval = 0
     private var rows: [[Key]] = []
+    /// The bottom edge of each row's touch band.
+    private var rowBottoms: [CGFloat] = []
     private var active: [UITouch: Key] = [:]
+    private let spaceTag = UILabel()
 
-    /// The enlarged letter shown above a pressed key. One view, reused for every key.
-    private let bubble = UILabel()
-    private var bubbleKey: Key?
     private var returnSymbol = "return"
     private var returnProminent = false
     private let haptic = UIImpactFeedbackGenerator(style: .light)
 
-    private static let globeUnits: CGFloat = 1.25
+    // Space-bar cursor drag, as on the system keyboard.
+    private var spaceTouch: UITouch?
+    private var spaceStartX: CGFloat = 0
+    private var trackX: CGFloat = 0
+    private var trackRemainder: CGFloat = 0
+    private var trackpadOn = false
+    private var trackpadTimer: Timer?
+
+    // MARK: Look
+
+    /// Measured from the iOS 26 keyboard: about 5.5 pt between keys and 11 pt between rows.
+    private static let gapX: CGFloat = 2.75
+    private static let rowGapFraction: CGFloat = 0.2
+    private static let sideMargin: CGFloat = 3
+    private static let cornerRadius: CGFloat = 8.5
+    /// The number row is a little shorter than the letter rows.
+    static let numberRowWeight: CGFloat = 0.89
 
     private static let letterColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.24) : UIColor(white: 1, alpha: 0.92)
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.27) : .white
     }
-    /// A thin light rim, so each key reads as a glass tile rather than a flat block.
-    private static let rimColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 1, alpha: 0.9)
-    }
-    private static let cornerRadius: CGFloat = 9
-    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
     private static let specialColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.11)
-            : UIColor(red: 0.62, green: 0.65, blue: 0.70, alpha: 0.55)
+            ? UIColor(white: 1, alpha: 0.17)
+            : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 0.72)
     }
+    private static let pressedLetterColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(white: 1, alpha: 0.45)
+            : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
+    }
+    private static let letterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
+    private static let wordFont = UIFont.systemFont(ofSize: 16, weight: .regular)
+    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
-        globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
-        globeButton.tintColor = .label
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "globe", withConfiguration: Self.iconConfig)
+        config.baseForegroundColor = .label
+        globeButton.configuration = config
         globeButton.backgroundColor = Self.specialColor
         globeButton.layer.cornerRadius = Self.cornerRadius
         globeButton.layer.cornerCurve = .continuous
-        globeButton.setPreferredSymbolConfiguration(Self.iconConfig, forImageIn: .normal)
-
-        bubble.isHidden = true
-        bubble.textAlignment = .center
-        bubble.textColor = .label
-        bubble.font = .systemFont(ofSize: 28)
-        bubble.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark ? UIColor(white: 0.42, alpha: 1) : .white
-        }
-        bubble.layer.cornerRadius = 11
-        bubble.layer.cornerCurve = .continuous
-        bubble.layer.masksToBounds = true
-        bubble.layer.zPosition = 10
         globeButton.accessibilityLabel = "Next keyboard"
         globeButton.isHidden = true
         addSubview(globeButton)
-        addSubview(bubble)
+
+        spaceTag.text = languageTag
+        spaceTag.font = .systemFont(ofSize: 10, weight: .medium)
+        spaceTag.textColor = .secondaryLabel
         rebuild()
     }
 
@@ -117,9 +139,16 @@ final class TypingView: UIView {
         fatalError("init(coder:) is not used")
     }
 
-    // MARK: Return key
+    // MARK: State from the controller
 
-    /// Matches the return key to the text field: a tinted key for Send, Go, Search and the like.
+    /// Called by the controller at sentence starts. Caps lock always wins.
+    func setAutoShift(_ on: Bool) {
+        guard !capsLock, page == .letters, shifted != on else { return }
+        shifted = on
+        refreshLabels()
+    }
+
+    /// Matches the return key to the text field: a blue key for Send, Go, Search and the like.
     func setReturn(symbol: String, prominent: Bool) {
         guard symbol != returnSymbol || prominent != returnProminent else { return }
         returnSymbol = symbol
@@ -128,18 +157,11 @@ final class TypingView: UIView {
         refreshLabels()
     }
 
-    private func normalColor(_ key: Key) -> UIColor {
-        if key.action == .enter && returnProminent { return .systemBlue }
-        return key.isSpecial ? Self.specialColor : Self.letterColor
-    }
-
-    // MARK: Shift
-
-    /// Called by the controller at sentence starts. Caps lock always wins.
-    func setAutoShift(_ on: Bool) {
-        guard !capsLock, shifted != on else { return }
-        shifted = on
-        refreshLabels()
+    /// Back to letters, as when the keyboard first opens.
+    func resetPage() {
+        guard page != .letters else { return }
+        page = .letters
+        rebuild()
     }
 
     private func tapShift() {
@@ -159,11 +181,12 @@ final class TypingView: UIView {
     // MARK: Building keys
 
     private func makeRows() -> [[Key]] {
-        func chars(_ text: String, units: CGFloat = 1) -> [Key] {
-            text.map { Key(.char(String($0)), units: units) }
+        func chars(_ text: String) -> [Key] {
+            text.map { Key(.char(String($0))) }
         }
-        let punctuation = chars(".,?!'", units: 1.4)
-        let middle: [[Key]]
+        let digits = chars("1234567890")
+        let punctuation = ".,?!'".map { Key(.char(String($0)), units: 1.4) }
+        var middle: [[Key]]
         switch page {
         case .letters:
             middle = [
@@ -171,32 +194,26 @@ final class TypingView: UIView {
                 chars("asdfghjkl"),
                 [Key(.shift, units: 1.5)] + chars("zxcvbnm") + [Key(.delete, units: 1.5)],
             ]
+            if showsNumberRow { middle.insert(digits, at: 0) }
         case .symbols:
-            middle = [
-                chars("-/:;()$&@\""),
-                chars("[]{}#%^*+="),
-                [Key(.altSymbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)],
-            ]
+            middle = [digits, chars("-/:;()$&@\"")]
+            if showsNumberRow { middle.append(chars("[]{}#%^*+=")) }
+            middle.append([Key(.altSymbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         case .altSymbols:
-            middle = [
-                chars("_\\|~<>€£¥•"),
-                chars("`°§¡¿«»…·✓"),
-                [Key(.symbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)],
-            ]
+            middle = [chars("[]{}#%^*+="), chars("_\\|~<>€£¥•")]
+            if showsNumberRow { middle.insert(digits, at: 0) }
+            middle.append([Key(.symbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         }
-        let bottom = [
-            Key(page == .letters ? .symbols : .letters, units: showsGlobe ? 1.25 : 1.5),
-            Key(.space, units: showsGlobe ? 4 : 5),
-            Key(.clips, units: 1.25),
-            Key(.enter, units: 2.25),
-        ]
-        return [chars("1234567890")] + middle + [bottom]
+        let modeKey = Key(page == .letters ? .symbols : .letters, units: showsGlobe ? 1.55 : 2.1)
+        let bottom = [modeKey, Key(.space, units: showsGlobe ? 4.7 : 5.4), Key(.enter, units: 2.5)]
+        return middle + [bottom]
     }
 
     private func rebuild() {
         // Keys are about to be replaced, so let go of any finger still holding one.
         for (touch, key) in Array(active) { finish(touch, key: key, fire: false) }
-        bubble.isHidden = true
+        endTrackpad()
+        spaceTag.removeFromSuperview()
         for row in rows { for key in row { key.view.removeFromSuperview() } }
         rows = makeRows()
         for row in rows {
@@ -204,25 +221,21 @@ final class TypingView: UIView {
                 key.view.isUserInteractionEnabled = false
                 key.view.layer.cornerRadius = Self.cornerRadius
                 key.view.layer.cornerCurve = .continuous
-                key.view.layer.borderWidth = 0.5
+                key.view.layer.shadowColor = UIColor.black.cgColor
+                key.view.layer.shadowOffset = CGSize(width: 0, height: 1)
+                key.view.layer.shadowRadius = 0
                 key.label.textAlignment = .center
                 key.label.textColor = .label
                 if case .char = key.action {
-                    key.label.font = .systemFont(ofSize: 23)
+                    key.label.font = Self.letterFont
                 } else {
-                    key.label.font = .systemFont(ofSize: 16)
+                    key.label.font = Self.wordFont
                 }
                 key.icon.contentMode = .center
                 key.icon.preferredSymbolConfiguration = Self.iconConfig
-                switch key.action {
-                case .clips: key.view.accessibilityLabel = "Clips"
-                case .enter: key.view.accessibilityLabel = "Return"
-                case .delete: key.view.accessibilityLabel = "Delete"
-                case .shift: key.view.accessibilityLabel = "Shift"
-                default: break
-                }
                 key.view.addSubview(key.label)
                 key.view.addSubview(key.icon)
+                if key.action == .space { key.view.addSubview(spaceTag) }
                 addSubview(key.view)
             }
         }
@@ -234,14 +247,21 @@ final class TypingView: UIView {
 
     /// Colours only. Runs when keys are built and when light or dark mode changes.
     private func restyle() {
-        let rim = Self.rimColor.resolvedColor(with: traitCollection).cgColor
+        let dark = traitCollection.userInterfaceStyle == .dark
         for row in rows {
             for key in row {
                 key.view.backgroundColor = normalColor(key)
-                key.view.layer.borderColor = rim
+                // Light keys sit on a hairline shadow, as on the system keyboard.
+                key.view.layer.shadowOpacity = dark ? 0 : 0.18
                 key.icon.tintColor = key.action == .enter && returnProminent ? .white : .label
             }
         }
+        globeButton.backgroundColor = Self.specialColor
+    }
+
+    private func normalColor(_ key: Key) -> UIColor {
+        if key.action == .enter && returnProminent { return .systemBlue }
+        return key.isSpecial ? Self.specialColor : Self.letterColor
     }
 
     /// Text and icons only, so a shift change costs almost nothing.
@@ -251,55 +271,88 @@ final class TypingView: UIView {
             for key in row {
                 switch key.action {
                 case .char(let value): key.label.text = upper ? value.uppercased() : value
-                case .space: key.label.text = "space"
+                case .space: key.label.text = nil
                 case .symbols: key.label.text = "123"
                 case .altSymbols: key.label.text = "#+="
                 case .letters: key.label.text = "ABC"
                 case .shift:
-                    key.icon.image = UIImage(systemName: capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift"))
+                    let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
+                    key.icon.image = UIImage(systemName: name)
                 case .delete: key.icon.image = UIImage(systemName: "delete.left")
-                case .clips: key.icon.image = UIImage(systemName: "doc.on.clipboard")
                 case .enter: key.icon.image = UIImage(systemName: returnSymbol)
                 }
             }
         }
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        restyle()
+    }
+
     // MARK: Layout
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard !rows.isEmpty, bounds.width > 0 else { return }
-        let rowHeight = bounds.height / CGFloat(rows.count)
-        let unit = bounds.width / 10
-        let gapY = min(4, rowHeight * 0.08)
+        guard !rows.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+        // Five rows means the top one is digits, which is drawn a little shorter.
+        let weights: [CGFloat] = rows.indices.map { $0 == 0 && rows.count == 5 ? Self.numberRowWeight : 1 }
+        let unitHeight = bounds.height / weights.reduce(0, +)
+        let unit = (bounds.width - Self.sideMargin * 2) / 10
+        let trim = unit * 0.2
+        rowBottoms = []
+        var y: CGFloat = 0
         for (r, row) in rows.enumerated() {
+            let rowHeight = unitHeight * weights[r]
+            rowBottoms.append(y + rowHeight)
+            let insetY = rowHeight * Self.rowGapFraction / 2
             let isBottom = r == rows.count - 1
-            let total = row.reduce(0) { $0 + $1.units } + (isBottom && showsGlobe ? Self.globeUnits : 0)
-            var x = (10 - total) / 2 * unit
-            let y = CGFloat(r) * rowHeight
+            let globeUnits: CGFloat = isBottom && showsGlobe ? 1.25 : 0
+            let total = row.reduce(0) { $0 + $1.units } + globeUnits
+            var x = Self.sideMargin + (10 - total) / 2 * unit
             for (i, key) in row.enumerated() {
                 let width = key.units * unit
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
-                key.view.frame = key.cell.insetBy(dx: 2.5, dy: gapY)
-                key.label.frame = key.view.bounds.insetBy(dx: 2, dy: 0)
+                var frame = key.cell.insetBy(dx: Self.gapX, dy: insetY)
+                // Shift and delete are drawn narrower than their touch area, leaving a gap to the letters.
+                if !isBottom {
+                    switch key.action {
+                    case .shift, .altSymbols, .symbols:
+                        frame.size.width -= trim
+                    case .delete:
+                        frame.origin.x += trim
+                        frame.size.width -= trim
+                    default:
+                        break
+                    }
+                }
+                key.view.frame = frame
+                key.view.layer.shadowPath = UIBezierPath(
+                    roundedRect: key.view.bounds, cornerRadius: Self.cornerRadius).cgPath
+                key.label.frame = key.view.bounds
                 key.icon.frame = key.view.bounds
+                if key.action == .space {
+                    spaceTag.sizeToFit()
+                    spaceTag.frame.origin = CGPoint(
+                        x: frame.width - spaceTag.frame.width - 7,
+                        y: frame.height - spaceTag.frame.height - 3)
+                }
                 x += width
                 if isBottom && i == 0 && showsGlobe {
-                    let globeWidth = Self.globeUnits * unit
+                    let globeWidth = globeUnits * unit
                     globeButton.frame = CGRect(x: x, y: y, width: globeWidth, height: rowHeight)
-                        .insetBy(dx: 2.5, dy: gapY)
+                        .insetBy(dx: Self.gapX, dy: insetY)
                     x += globeWidth
                 }
             }
+            y += rowHeight
         }
     }
 
     /// The key for a point: the row under the finger, then the nearest key in it.
     private func key(at point: CGPoint) -> Key? {
-        guard !rows.isEmpty, bounds.height > 0 else { return nil }
-        let rowHeight = bounds.height / CGFloat(rows.count)
-        let r = max(0, min(rows.count - 1, Int(point.y / rowHeight)))
+        guard !rows.isEmpty, rowBottoms.count == rows.count else { return nil }
+        let r = rowBottoms.firstIndex { point.y < $0 } ?? rows.count - 1
         var best: Key?
         var bestDistance = CGFloat.greatestFiniteMagnitude
         for key in rows[r] {
@@ -320,51 +373,74 @@ final class TypingView: UIView {
     }
 
     private func setHighlighted(_ key: Key, _ on: Bool) {
-        let pressed = key.isSpecial ? Self.letterColor : Self.specialColor
-        key.view.backgroundColor = on ? pressed : normalColor(key)
-        guard case .char = key.action else {
-            if on { bubble.isHidden = true }
+        guard on else {
+            key.view.backgroundColor = normalColor(key)
             return
         }
-        if on {
-            bubble.text = key.label.text
-            let frame = key.view.frame
-            let width = frame.width + 8
-            let height = frame.height + 4
-            // Sits above the key; the top row has no room above, so it covers the key instead.
-            let y = max(0, frame.minY - height + 6)
-            let x = min(max(0, frame.midX - width / 2), bounds.width - width)
-            bubble.frame = CGRect(x: x, y: y, width: width, height: height)
-            bubble.isHidden = false
-            bubbleKey = key
-        } else if bubbleKey === key {
-            bubble.isHidden = true
-            bubbleKey = nil
-        }
+        key.view.backgroundColor = key.isSpecial ? Self.letterColor : Self.pressedLetterColor
     }
 
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        restyle()   // the rim is a CGColor, so it has to be re-resolved for light and dark
+    // MARK: Feedback
+
+    private func feedback(for key: Key) {
+        if hapticsOn { haptic.impactOccurred(intensity: 0.6) }
+        guard clicksOn else { return }
+        // The system keyboard's own click sounds. They follow the silent switch.
+        switch key.action {
+        case .char, .space: AudioServicesPlaySystemSound(1104)
+        case .delete: AudioServicesPlaySystemSound(1155)
+        default: AudioServicesPlaySystemSound(1156)
+        }
     }
 
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
-            guard let key = key(at: touch.location(in: self)) else { continue }
+            guard !trackpadOn, let key = key(at: touch.location(in: self)) else { continue }
             active[touch] = key
             setHighlighted(key, true)
-            haptic.impactOccurred(intensity: 0.5)
+            feedback(for: key)
             switch key.action {
-            case .delete: delegate?.typingDeleteBegan()
-            case .shift: tapShift()
-            case .clips, .enter: break   // these wait for the finger to lift
-            // Letters go in the moment the finger lands, so a press is never lost or late.
-            default: perform(key.action)
+            case .delete:
+                delegate?.typingDeleteBegan()
+            case .shift:
+                tapShift()
+            case .space:
+                spaceTouch = touch
+                spaceStartX = touch.location(in: self).x
+                trackpadTimer?.invalidate()
+                trackpadTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self = self, self.spaceTouch != nil else { return }
+                        self.beginTrackpad(at: self.spaceStartX)
+                    }
+                }
+            case .enter:
+                break   // fires when the finger lifts, so a brush past it does nothing
+            default:
+                // Letters go in the moment the finger lands, so a press is never lost or late.
+                perform(key.action)
             }
         }
         haptic.prepare()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let space = spaceTouch, touches.contains(space) else { return }
+        let x = space.location(in: self).x
+        if !trackpadOn {
+            if abs(x - spaceStartX) > 12 { beginTrackpad(at: x) }
+            return
+        }
+        trackRemainder += x - trackX
+        trackX = x
+        let step: CGFloat = 9
+        let moves = Int(trackRemainder / step)
+        if moves != 0 {
+            trackRemainder -= CGFloat(moves) * step
+            delegate?.typingMoveCursor(by: moves)
+        }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -386,10 +462,56 @@ final class TypingView: UIView {
         active[touch] = nil
         setHighlighted(key, false)
         switch key.action {
-        case .delete: delegate?.typingDeleteEnded()
-        case .clips, .enter: if fire { perform(key.action) }
-        default: break
+        case .delete:
+            delegate?.typingDeleteEnded()
+        case .enter:
+            if fire { delegate?.typingReturn() }
+        case .space:
+            guard touch === spaceTouch else { break }
+            spaceTouch = nil
+            trackpadTimer?.invalidate()
+            trackpadTimer = nil
+            if trackpadOn {
+                endTrackpad()
+                delegate?.typingCursorMoveEnded()
+            } else if fire {
+                perform(.space)
+            }
+        default:
+            break
         }
+    }
+
+    private func beginTrackpad(at x: CGFloat) {
+        guard !trackpadOn else { return }
+        trackpadOn = true
+        trackX = x
+        trackRemainder = 0
+        if hapticsOn { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        // Like the system keyboard, the key faces go blank while the space bar moves the cursor.
+        for row in rows {
+            for key in row {
+                key.label.alpha = 0
+                key.icon.alpha = 0
+                key.view.backgroundColor = Self.specialColor
+            }
+        }
+        spaceTag.alpha = 0
+    }
+
+    private func endTrackpad() {
+        trackpadTimer?.invalidate()
+        trackpadTimer = nil
+        guard trackpadOn else { return }
+        trackpadOn = false
+        for row in rows {
+            for key in row {
+                key.label.alpha = 1
+                key.icon.alpha = 1
+                key.view.backgroundColor = normalColor(key)
+            }
+        }
+        spaceTag.alpha = 1
     }
 
     private func perform(_ action: Action) {
@@ -407,9 +529,9 @@ final class TypingView: UIView {
                 page = .letters
                 rebuild()
             }
-            delegate?.typingInsert(" ")
-        case .enter: delegate?.typingReturn()
-        case .clips: delegate?.typingShowClips()
+            delegate?.typingSpace()
+        case .enter:
+            delegate?.typingReturn()
         case .symbols:
             page = .symbols
             rebuild()

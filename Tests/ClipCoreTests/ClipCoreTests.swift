@@ -125,6 +125,23 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(history.items.map(\.text), ["c"])
     }
 
+    func testClearKeepsSnippets() {
+        var history = ClipHistory()
+        history.add("a"); history.add("b"); history.add("c")
+        history.toggleSnippet(id: history.items[1].id)   // "b"
+        history.clearUnpinned()
+        XCTAssertEqual(history.items.map(\.text), ["b"])
+    }
+
+    func testTrimKeepsSnippets() {
+        var history = ClipHistory(maxItems: 10)
+        history.add("old")
+        history.toggleSnippet(id: history.items[0].id)
+        for i in 0..<15 { history.add("clip \(i)") }
+        XCTAssertTrue(history.items.contains { $0.text == "old" && $0.isSnippet })
+        XCTAssertEqual(history.items.filter { !$0.isSnippet }.count, 10)
+    }
+
     func testUpdate() {
         var history = ClipHistory()
         history.add("a"); history.add("b")

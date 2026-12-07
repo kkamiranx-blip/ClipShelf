@@ -1,35 +1,38 @@
 import UIKit
 
-/// The ClipShelf keyboard: a full typing keyboard with a clips key where the
-/// stock keyboard keeps dictation. That key swaps the letters for the clip list.
-/// Tapping a clip types that text at the cursor through the text document proxy,
-/// which is ordinary keyboard input, so inserting never raises a paste prompt.
-/// (Reading the clipboard to log it is a separate matter: iOS may ask once.)
+/// The ClipShelf keyboard: a full typing keyboard in the iOS 26 style, with a
+/// toolbar above the keys (menu, word suggestions, Paste, clipboard) and a
+/// clipboard panel that takes the place of the keys.
+///
+/// Tapping a clip types it at the cursor through the text document proxy, which
+/// is ordinary keyboard input, so inserting never raises a paste prompt.
 final class KeyboardViewController: UIInputViewController {
 
-    private static let cellID = "clip"
-    private static let panelHeight: CGFloat = 290
-    /// Five rows of keys at about the stock keyboard's row height.
-    private static let typingHeight: CGFloat = 262
-    private static let compactPanelHeight: CGFloat = 190
-    /// Characters read from each clip to build its heading and preview. Only
-    /// this much is ever shown in the keyboard, so the rest is never processed.
-    private static let previewLength = 140
-    /// Characters of the first line shown as the heading.
-    private static let headingLength = 60
-    /// Characters of the following text shown as the preview line.
-    private static let previewShown = 80
-    /// The keyboard only renders the most recent clips to stay inside its
-    /// small memory budget; the app still shows the full history.
+    // MARK: Sizes (points), measured against the iOS 26 keyboard
+
+    private static let topPadding: CGFloat = 4
+    private static let bottomPadding: CGFloat = 2
+    private static let toolbarHeight: CGFloat = 50
+    private static let rowPitch: CGFloat = 54
+    private static let compactToolbarHeight: CGFloat = 40
+    private static let compactRowPitch: CGFloat = 39
+
+    /// Characters of each clip shown in the panel. The rest is never processed here.
+    private static let previewLength = 240
+    /// The keyboard renders only the most recent clips, to stay inside its small
+    /// memory budget; the app still shows the full history.
     private static let displayLimit = 60
+    /// Clips copied within this many seconds are listed under Just Now.
+    private static let justNowWindow: TimeInterval = 15 * 60
+
+    // MARK: Storage
 
     private let location = SharedContainer.resolve()
     private lazy var store = ClipStore(directory: location.directory)
-    /// All disk reads and writes run here, never on the main thread, so the
-    /// list stays scrollable while the history loads or saves.
+    /// All disk reads and writes run here, never on the main thread.
     private let ioQueue = DispatchQueue(label: "app.clipshelf.keyboard.io", qos: .userInitiated)
 
-    /// One titled group of rows, such as Favourites or Today. `indices` point into `Snapshot.entries`.
+    /// One titled group of rows. `indices` point into `Snapshot.entries`.
     private struct ClipSection {
         let title: String
         var indices: [Int]
@@ -37,33 +40,68 @@ final class KeyboardViewController: UIInputViewController {
 
     /// What one row shows. Built on the background queue, so scrolling only assigns it.
     private struct RowView {
-        let heading: String
-        let secondary: NSAttributedString
+        let text: String
         let pinned: Bool
+        let snippet: Bool
     }
 
-    /// Everything the table needs, built off the main thread.
+    /// Everything the clip list needs, built off the main thread.
     private struct Snapshot {
         var entries: [ClipDigestEntry] = []
         var views: [RowView] = []
         var sections: [ClipSection] = []
-        /// The same rows, favourites only.
         var favoriteSections: [ClipSection] = []
         var snippetSections: [ClipSection] = []
     }
 
     private var snapshot = Snapshot()
-
-    private var pollTimer: Timer?
-    private var deleteDelayTimer: Timer?
-    private var deleteRepeatTimer: Timer?
-    private var lastPolledChangeCount: Int?
-    private var heightConstraint: NSLayoutConstraint?
     private var pendingReload = false
+    private var pollTimer: Timer?
+    private var lastPolledChangeCount: Int?
 
-    private let bannerLabel = UILabel()
+    // MARK: Settings (kept by the keyboard itself)
+
+    private let defaults = UserDefaults.standard
+    private var numberRowOn: Bool {
+        get { defaults.object(forKey: "numberRow") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "numberRow") }
+    }
+    private var autocorrectOn: Bool {
+        get { defaults.object(forKey: "autocorrect") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "autocorrect") }
+    }
+    private var clicksOn: Bool {
+        get { defaults.object(forKey: "keyClicks") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "keyClicks") }
+    }
+    private var hapticsOn: Bool {
+        get { defaults.object(forKey: "haptics") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "haptics") }
+    }
+
+    // MARK: Views
+
+    private let typingPage = UIView()
+    private let clipsPage = UIView()
+
+    private let menuButton = UIButton(type: .system)
+    private let suggestionButtons = (0..<3).map { _ in UIButton(type: .system) }
+    private let suggestionDividers = (0..<2).map { _ in UIView() }
+    private let pasteButton = UIButton(type: .system)
+    private let clipsButton = UIButton(type: .system)
+    private let typingView = TypingView()
+
+    private let backButton = UIButton(type: .system)
+    private let trashButton = UIButton(type: .system)
     private let tabControl = UISegmentedControl(items: ["All", "Favorites", "Snippets"])
-    /// Which list the table shows. All lists are built together, so switching is instant.
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    private let accessNote = UILabel()
+    private static let accessText = "Logging is off. Turn on Allow Full Access for ClipShelf in Settings."
+
+    private var heightConstraint: NSLayoutConstraint?
+    private var toolbarHeightConstraints: [NSLayoutConstraint] = []
+    private var showingClips = false
+
     private var activeSections: [ClipSection] {
         switch tabControl.selectedSegmentIndex {
         case 1: return snapshot.favoriteSections
@@ -71,25 +109,50 @@ final class KeyboardViewController: UIInputViewController {
         default: return snapshot.sections
         }
     }
-    private let memoryLabel = UILabel()
-    private let emptyLabel = UILabel()
-    private let tableView = UITableView(frame: .zero, style: .plain)
-    private let globeButton = UIButton(type: .system)
-    private let spaceButton = UIButton(type: .system)
-    private let deleteButton = UIButton(type: .system)
-    private let returnButton = UIButton(type: .system)
-    /// In the clip list, this key goes back to the letters.
-    private let clipsButton = UIButton(type: .system)
-    private let typingView = TypingView()
-    private var showingClips = false
-    /// Everything that belongs to the clip list, hidden while typing.
-    private var clipViews: [UIView] = []
-    private var lastSpaceTime: TimeInterval = 0
-    /// The last few characters typed here. Some apps report the text before the
-    /// cursor late or not at all, and this stops shift from switching on at random.
+
+    // MARK: Typing state
+
+    /// The word being typed, tracked here so no keystroke has to ask the host app.
+    private var currentWord = ""
+    /// The last few characters typed here, for double-space and auto-capitals.
     private var typedTail = ""
+    private var lastSpaceTime: TimeInterval = 0
+    /// When this keyboard last changed the text itself. Text-change callbacks soon
+    /// after are our own echo and need no fresh read of the host app.
     private var lastOwnEdit: TimeInterval = 0
     private var autocapType: UITextAutocapitalizationType = .sentences
+    private var fieldAllowsCorrection = true
+    private var deleteDelayTimer: Timer?
+    private var deleteRepeatTimer: Timer?
+    private var deleteRepeats = 0
+    private var suggestionWork: DispatchWorkItem?
+
+    private enum Suggestion {
+        /// Keep the word exactly as typed.
+        case keep(String)
+        /// Replace the word being typed.
+        case word(String, autocorrect: Bool)
+        /// Type a recent clip.
+        case clip(Int)
+    }
+    private var suggestions: [Suggestion] = []
+
+    private lazy var checker = UITextChecker()
+    private lazy var checkerLanguage: String = {
+        let available = UITextChecker.availableLanguages
+        return available.first { $0 == "en_US" } ?? available.first { $0.hasPrefix("en") } ?? "en_US"
+    }()
+    /// The user's own text replacements from Settings › General › Keyboard, keyed by shortcut.
+    private var replacements: [String: String] = [:]
+    /// Common words typed without their apostrophe or capital.
+    private static let quickFixes: [String: String] = [
+        "i": "I", "im": "I'm", "ive": "I've", "ill": "I'll", "id": "I'd",
+        "dont": "don't", "cant": "can't", "wont": "won't", "didnt": "didn't", "doesnt": "doesn't",
+        "isnt": "isn't", "arent": "aren't", "wasnt": "wasn't", "werent": "weren't", "havent": "haven't",
+        "hasnt": "hasn't", "couldnt": "couldn't", "shouldnt": "shouldn't", "wouldnt": "wouldn't",
+        "thats": "that's", "whats": "what's", "theyre": "they're", "youre": "you're", "youve": "you've",
+        "lets": "let's", "theres": "there's", "heres": "here's",
+    ]
 
     // MARK: Lifecycle
 
@@ -97,14 +160,27 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         buildInterface()
         _ = store   // force the lazy init on the main thread
+        requestSupplementaryLexicon { [weak self] lexicon in
+            var map: [String: String] = [:]
+            for entry in lexicon.entries where entry.userInput != entry.documentText {
+                map[entry.userInput.lowercased()] = entry.documentText
+            }
+            DispatchQueue.main.async { self?.replacements = map }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        bannerLabel.isHidden = hasFullAccess
+        // An empty label takes no height, so the list moves up when the note isn't needed.
+        accessNote.text = hasFullAccess ? nil : Self.accessText
+        showingClips = false
+        applyMode(animated: false)
+        typingView.resetPage()
+        applySettings()
+        currentWord = ""
         typedTail = ""
         lastOwnEdit = 0
-        updateAutoShift()
+        readField()
         // Read only the small digest, off the main thread, so the keyboard opens
         // immediately however large the full history has grown.
         ioQueue.async { [weak self] in
@@ -128,8 +204,9 @@ final class KeyboardViewController: UIInputViewController {
             $0.delaysTouchesBegan = false
             $0.delaysTouchesEnded = false
         }
-        // The host app has the field ready by now, so shift is right from the first key.
-        updateAutoShift()
+        // The host app has the field ready by now, so shift and suggestions are right from the first key.
+        readField()
+        _ = checkerLanguage   // load the dictionary before the first word
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -140,17 +217,31 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     override func viewWillLayoutSubviews() {
-        globeButton.isHidden = !needsInputModeSwitchKey
         typingView.showsGlobe = needsInputModeSwitchKey
-        updatePanelHeight()
+        updateHeight()
         super.viewWillLayoutSubviews()
     }
 
-    /// iPhone in landscape has a compact height; a 290 pt panel would cover the field.
-    private func updatePanelHeight() {
-        let regular = showingClips ? Self.panelHeight : Self.typingHeight
-        heightConstraint?.constant = traitCollection.verticalSizeClass == .compact
-            ? Self.compactPanelHeight : regular
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateHeight()
+    }
+
+    private func updateHeight() {
+        let compact = traitCollection.verticalSizeClass == .compact
+        let toolbar = compact ? Self.compactToolbarHeight : Self.toolbarHeight
+        let pitch = compact ? Self.compactRowPitch : Self.rowPitch
+        let rows = 4 + (numberRowOn ? TypingView.numberRowWeight : 0)
+        toolbarHeightConstraints.forEach { $0.constant = toolbar }
+        heightConstraint?.constant = Self.topPadding + toolbar + pitch * rows + Self.bottomPadding
+    }
+
+    private func applySettings() {
+        typingView.showsNumberRow = numberRowOn
+        typingView.clicksOn = clicksOn
+        typingView.hapticsOn = hapticsOn
+        menuButton.menu = makeMenu()
+        updateHeight()
     }
 
     // MARK: Clipboard capture
@@ -160,11 +251,7 @@ final class KeyboardViewController: UIInputViewController {
         // Scheduled on the main run loop, so the block always runs on the main thread.
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self = self else { return }
-                if self.showingClips {
-                    self.memoryLabel.text = "Keyboard memory: \(MemoryProbe.footprintText())"
-                }
-                self.captureIfNeeded()
+                self?.captureIfNeeded()
             }
         }
     }
@@ -179,8 +266,6 @@ final class KeyboardViewController: UIInputViewController {
         guard changeCount != lastPolledChangeCount else { return }
         lastPolledChangeCount = changeCount
 
-        // Read the clipboard on the main thread (it must be foreground), then
-        // hand the slow disk work to the background queue.
         var text: String?
         if pasteboard.hasStrings {
             text = pasteboard.string
@@ -205,55 +290,25 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    /// Created once; only ever used on the background queue.
-    private static let stamp: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
     /// Builds the row text and groups. Runs on the background queue only.
     /// Pinned clips sort first upstream, so each group is one contiguous run.
     private func makeSnapshot(_ entries: [ClipDigestEntry]) -> Snapshot {
         let calendar = Calendar.current
-        let previewAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.preferredFont(forTextStyle: .footnote),
-            .foregroundColor: UIColor.secondaryLabel,
-        ]
-        let metaAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.preferredFont(forTextStyle: .caption2),
-            .foregroundColor: UIColor.tertiaryLabel,
-        ]
-
+        let now = Date()
         var snap = Snapshot(entries: entries)
         for (index, item) in entries.enumerated() {
             // Cut first, so cleanup never scans the whole clip.
-            let flat = String(item.text.prefix(Self.previewLength))
+            let text = String(item.text.prefix(Self.previewLength))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "\n", with: " ")
-            let heading = flat.count > Self.headingLength
-                ? String(flat.prefix(Self.headingLength)) + "…"
-                : flat
-            let preview = flat.count > Self.headingLength
-                ? String(flat.dropFirst(Self.headingLength).prefix(Self.previewShown))
-                    .trimmingCharacters(in: .whitespaces)
-                : ""
-
-            let kind = item.isURL ? "Link" : "Text"
-            let meta = "\(kind) · \(Self.stamp.string(from: item.createdAt))"
-            let secondary = NSMutableAttributedString()
-            if !preview.isEmpty {
-                secondary.append(NSAttributedString(string: preview + "\n", attributes: previewAttributes))
-            }
-            secondary.append(NSAttributedString(string: meta, attributes: metaAttributes))
-            snap.views.append(RowView(heading: heading, secondary: secondary, pinned: item.pinned))
+            snap.views.append(RowView(text: text, pinned: item.pinned, snippet: item.snippet == true))
 
             let title: String
             if item.pinned {
-                title = "Favourites"
+                title = "Favorites"
+            } else if now.timeIntervalSince(item.createdAt) < Self.justNowWindow {
+                title = "Just Now"
             } else if calendar.isDateInToday(item.createdAt) {
-                title = "Today"
+                title = "Earlier Today"
             } else if calendar.isDateInYesterday(item.createdAt) {
                 title = "Yesterday"
             } else {
@@ -265,9 +320,9 @@ final class KeyboardViewController: UIInputViewController {
                 snap.sections.append(ClipSection(title: title, indices: [index]))
             }
         }
-        let favouriteRows = entries.indices.filter { entries[$0].pinned }
-        if !favouriteRows.isEmpty {
-            snap.favoriteSections = [ClipSection(title: "Favourites", indices: favouriteRows)]
+        let favoriteRows = entries.indices.filter { entries[$0].pinned }
+        if !favoriteRows.isEmpty {
+            snap.favoriteSections = [ClipSection(title: "Favorites", indices: favoriteRows)]
         }
         let snippetRows = entries.indices.filter { entries[$0].snippet == true }
         if !snippetRows.isEmpty {
@@ -278,10 +333,11 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Applies a new list, but waits for scrolling to stop so the list never jumps under a finger.
     private func showRows(_ next: Snapshot) {
-        guard next.entries != snapshot.entries else { return }   // nothing changed: don't disturb the scroll
+        guard next.entries != snapshot.entries else { return }
         snapshot = next
+        if currentWord.isEmpty { scheduleSuggestions() }   // recent clips feed the empty bar
         if tableView.isDragging || tableView.isDecelerating {
-            pendingReload = true                                 // apply once scrolling stops
+            pendingReload = true
         } else {
             applyRows()
         }
@@ -290,131 +346,354 @@ final class KeyboardViewController: UIInputViewController {
     private func applyRows() {
         pendingReload = false
         tableView.reloadData()
-        tableView.backgroundView = activeSections.isEmpty ? emptyLabel : nil
+        updateEmptyState()
+    }
+
+    private func updateEmptyState() {
+        guard activeSections.isEmpty else {
+            tableView.backgroundView = nil
+            return
+        }
+        var config = UIContentUnavailableConfiguration.empty()
+        switch tabControl.selectedSegmentIndex {
+        case 1:
+            config.image = UIImage(systemName: "star")
+            config.text = "No Favorites"
+            config.secondaryText = "Swipe a clip to add it to Favorites."
+        case 2:
+            config.image = UIImage(systemName: "text.badge.star")
+            config.text = "No Snippets"
+            config.secondaryText = "Swipe a clip and tap Snippet to keep it for good."
+        default:
+            config.image = UIImage(systemName: "list.clipboard")
+            config.text = "No Clips Yet"
+            config.secondaryText = hasFullAccess
+                ? "Anything you copy shows up here."
+                : "Turn on Allow Full Access for ClipShelf in Settings › General › Keyboard › Keyboards."
+        }
+        tableView.backgroundView = UIContentUnavailableView(configuration: config)
     }
 
     // MARK: Interface
 
-    private func buildInterface() {
-        bannerLabel.text = "Logging is off. Turn on Allow Full Access in Settings › General › Keyboard › Keyboards › ClipShelf."
-        bannerLabel.font = .preferredFont(forTextStyle: .caption1)
-        bannerLabel.textColor = .label
-        bannerLabel.numberOfLines = 0
-        bannerLabel.textAlignment = .center
-        bannerLabel.isHidden = true
+    /// A Liquid Glass button on iOS 26 and later, a soft grey one before.
+    private func glassConfiguration() -> UIButton.Configuration {
+        var config: UIButton.Configuration
+        if #available(iOS 26.0, *) {
+            config = .glass()
+        } else {
+            config = .gray()
+        }
+        config.baseForegroundColor = .label
+        config.cornerStyle = .capsule
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        return config
+    }
 
-        emptyLabel.text = "Nothing logged yet.\nCopy something, then open this keyboard."
-        emptyLabel.font = .preferredFont(forTextStyle: .footnote)
-        emptyLabel.textColor = .secondaryLabel
-        emptyLabel.numberOfLines = 0
-        emptyLabel.textAlignment = .center
-
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellID)
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.backgroundColor = .clear
-        tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 64
-        tableView.backgroundView = emptyLabel
-        tableView.separatorStyle = .none
-        tableView.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: 4, right: 0)
-
-        styleKey(globeButton, symbol: "globe", label: "Next keyboard")
-        globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-
-        styleKey(spaceButton, symbol: nil, label: "Space")
-        spaceButton.setTitle("space", for: .normal)
-        spaceButton.addTarget(self, action: #selector(insertSpace), for: .touchUpInside)
-
-        styleKey(clipsButton, symbol: "keyboard", label: "Letters")
-        clipsButton.addTarget(self, action: #selector(showTyping), for: .touchUpInside)
-
-        typingView.delegate = self
-        typingView.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
-
-        styleKey(deleteButton, symbol: "delete.left", label: "Delete")
-        deleteButton.addTarget(self, action: #selector(startDeleting), for: .touchDown)
-        deleteButton.addTarget(self, action: #selector(stopDeleting),
-                               for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
-
-        styleKey(returnButton, symbol: "return", label: "Return")
-        returnButton.addTarget(self, action: #selector(insertReturn), for: .touchUpInside)
-
-        let keyRow = UIStackView(arrangedSubviews: [globeButton, spaceButton, clipsButton, deleteButton, returnButton])
-        keyRow.axis = .horizontal
-        keyRow.spacing = 6
-
-        memoryLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        memoryLabel.textColor = .secondaryLabel
-        memoryLabel.textAlignment = .right
-        tabControl.selectedSegmentIndex = 0
-        tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
-        let column = UIStackView(arrangedSubviews: [bannerLabel, memoryLabel, tabControl, tableView, keyRow, typingView])
-        column.axis = .vertical
-        column.spacing = 6
-        column.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(column)
-        clipViews = [memoryLabel, tabControl, tableView, keyRow]
-        applyMode()
-
+    private func styleCircle(_ button: UIButton, symbol: String, label: String) {
+        var config = glassConfiguration()
+        config.image = UIImage(systemName: symbol)
+        config.contentInsets = .zero
+        button.configuration = config
+        button.accessibilityLabel = label
+        button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            column.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-            column.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
-            column.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -6),
-            column.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6),
-            keyRow.heightAnchor.constraint(equalToConstant: 44),
-            globeButton.widthAnchor.constraint(equalToConstant: 48),
-            deleteButton.widthAnchor.constraint(equalToConstant: 48),
-            clipsButton.widthAnchor.constraint(equalToConstant: 48),
-            returnButton.widthAnchor.constraint(equalToConstant: 72),
+            button.widthAnchor.constraint(equalToConstant: 36),
+            button.heightAnchor.constraint(equalToConstant: 36),
         ])
+    }
 
-        let height = view.heightAnchor.constraint(equalToConstant: Self.panelHeight)
+    private func buildInterface() {
+        let root = view!
+        for page in [typingPage, clipsPage] {
+            page.translatesAutoresizingMaskIntoConstraints = false
+            root.addSubview(page)
+            NSLayoutConstraint.activate([
+                page.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.topPadding),
+                page.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+                page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+                page.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.bottomPadding),
+            ])
+        }
+        buildTypingPage()
+        buildClipsPage()
+
+        let height = root.heightAnchor.constraint(equalToConstant: 300)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
-        updatePanelHeight()
+        applySettings()
     }
 
-    private func styleKey(_ button: UIButton, symbol: String?, label: String) {
-        if let symbol = symbol {
-            button.setImage(UIImage(systemName: symbol), for: .normal)
+    private func buildTypingPage() {
+        // Toolbar: menu · suggestions · Paste · clipboard.
+        styleCircle(menuButton, symbol: "ellipsis", label: "Menu")
+        menuButton.showsMenuAsPrimaryAction = true
+
+        styleCircle(clipsButton, symbol: "list.clipboard", label: "Clipboard")
+        clipsButton.addTarget(self, action: #selector(openClipboard), for: .touchUpInside)
+
+        var paste = glassConfiguration()
+        paste.title = "Paste"
+        paste.image = UIImage(systemName: "doc.on.clipboard")
+        paste.imagePadding = 5
+        paste.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 14)
+        paste.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+            var attributes = attributes
+            attributes.font = .systemFont(ofSize: 16, weight: .regular)
+            return attributes
         }
-        button.tintColor = .label
-        button.setTitleColor(.label, for: .normal)
-        button.titleLabel?.font = .preferredFont(forTextStyle: .body)
-        button.backgroundColor = .tertiarySystemFill
-        button.layer.cornerRadius = 7
-        button.accessibilityLabel = label
+        pasteButton.configuration = paste
+        pasteButton.translatesAutoresizingMaskIntoConstraints = false
+        pasteButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        pasteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
+
+        let suggestionRow = UIStackView(arrangedSubviews: suggestionButtons)
+        suggestionRow.axis = .horizontal
+        suggestionRow.distribution = .fillEqually
+        for (i, button) in suggestionButtons.enumerated() {
+            var config = UIButton.Configuration.plain()
+            config.baseForegroundColor = .label
+            config.cornerStyle = .capsule
+            config.titleLineBreakMode = .byTruncatingTail
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+            button.configuration = config
+            button.tag = i
+            button.addTarget(self, action: #selector(suggestionTapped(_:)), for: .touchUpInside)
+        }
+        for (i, divider) in suggestionDividers.enumerated() {
+            divider.backgroundColor = .separator
+            divider.translatesAutoresizingMaskIntoConstraints = false
+            suggestionRow.addSubview(divider)
+            NSLayoutConstraint.activate([
+                divider.widthAnchor.constraint(equalToConstant: 0.5),
+                divider.heightAnchor.constraint(equalToConstant: 22),
+                divider.centerYAnchor.constraint(equalTo: suggestionRow.centerYAnchor),
+                divider.centerXAnchor.constraint(equalTo: suggestionButtons[i].trailingAnchor),
+            ])
+        }
+
+        let toolbar = UIStackView(arrangedSubviews: [menuButton, suggestionRow, pasteButton, clipsButton])
+        toolbar.axis = .horizontal
+        toolbar.alignment = .center
+        toolbar.spacing = 6
+        toolbar.isLayoutMarginsRelativeArrangement = true
+        toolbar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        toolbar.translatesAutoresizingMaskIntoConstraints = false
+        typingPage.addSubview(toolbar)
+
+        typingView.delegate = self
+        typingView.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        typingView.translatesAutoresizingMaskIntoConstraints = false
+        typingPage.addSubview(typingView)
+
+        let toolbarHeight = toolbar.heightAnchor.constraint(equalToConstant: Self.toolbarHeight)
+        toolbarHeightConstraints.append(toolbarHeight)
+        NSLayoutConstraint.activate([
+            toolbar.topAnchor.constraint(equalTo: typingPage.topAnchor),
+            toolbar.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
+            toolbar.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
+            toolbarHeight,
+            typingView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            typingView.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
+            typingView.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
+            typingView.bottomAnchor.constraint(equalTo: typingPage.bottomAnchor),
+        ])
+        renderSuggestions()
     }
 
-    // MARK: Keys
+    private func buildClipsPage() {
+        styleCircle(backButton, symbol: "chevron.left", label: "Back to keyboard")
+        backButton.addTarget(self, action: #selector(closeClipboard), for: .touchUpInside)
 
-    @objc private func showTyping() {
+        styleCircle(trashButton, symbol: "trash", label: "Clear history")
+        trashButton.showsMenuAsPrimaryAction = true
+        trashButton.menu = UIMenu(
+            title: "Favorites and snippets are kept.",
+            children: [
+                UIAction(title: "Clear History", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    self?.mutate { $0.clearUnpinned() }
+                },
+            ])
+
+        tabControl.selectedSegmentIndex = 0
+        tabControl.addTarget(self, action: #selector(tabChanged), for: .valueChanged)
+        tabControl.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let header = UIStackView(arrangedSubviews: [backButton, tabControl, trashButton])
+        header.axis = .horizontal
+        header.alignment = .center
+        header.spacing = 10
+        header.isLayoutMarginsRelativeArrangement = true
+        header.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        header.translatesAutoresizingMaskIntoConstraints = false
+        clipsPage.addSubview(header)
+
+        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "clip")
+        tableView.register(UITableViewHeaderFooterView.self, forHeaderFooterViewReuseIdentifier: "header")
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.backgroundColor = .clear
+        tableView.sectionHeaderTopPadding = 2
+        tableView.estimatedRowHeight = 52
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.contentInset.bottom = 6
+        tableView.translatesAutoresizingMaskIntoConstraints = false
+        clipsPage.addSubview(tableView)
+
+        accessNote.font = .preferredFont(forTextStyle: .footnote)
+        accessNote.textColor = .secondaryLabel
+        accessNote.textAlignment = .center
+        accessNote.numberOfLines = 2
+        accessNote.translatesAutoresizingMaskIntoConstraints = false
+        clipsPage.addSubview(accessNote)
+
+        let headerHeight = header.heightAnchor.constraint(equalToConstant: Self.toolbarHeight)
+        toolbarHeightConstraints.append(headerHeight)
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: clipsPage.topAnchor),
+            header.leadingAnchor.constraint(equalTo: clipsPage.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: clipsPage.trailingAnchor),
+            headerHeight,
+            accessNote.topAnchor.constraint(equalTo: header.bottomAnchor),
+            accessNote.leadingAnchor.constraint(equalTo: clipsPage.leadingAnchor, constant: 16),
+            accessNote.trailingAnchor.constraint(equalTo: clipsPage.trailingAnchor, constant: -16),
+            tableView.topAnchor.constraint(equalTo: accessNote.bottomAnchor),
+            tableView.leadingAnchor.constraint(equalTo: clipsPage.leadingAnchor),
+            tableView.trailingAnchor.constraint(equalTo: clipsPage.trailingAnchor),
+            tableView.bottomAnchor.constraint(equalTo: clipsPage.bottomAnchor),
+        ])
+    }
+
+    // MARK: Menu
+
+    private func makeMenu() -> UIMenu {
+        let open = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Clipboard", image: UIImage(systemName: "list.clipboard")) { [weak self] _ in
+                self?.showClips(tab: 0)
+            },
+            UIAction(title: "Favorites", image: UIImage(systemName: "star")) { [weak self] _ in
+                self?.showClips(tab: 1)
+            },
+            UIAction(title: "Snippets", image: UIImage(systemName: "text.badge.star")) { [weak self] _ in
+                self?.showClips(tab: 2)
+            },
+        ])
+        func toggle(_ title: String, _ symbol: String, _ isOn: Bool,
+                    _ set: @escaping (KeyboardViewController, Bool) -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(systemName: symbol), state: isOn ? .on : .off) { [weak self] _ in
+                guard let self = self else { return }
+                set(self, !isOn)
+                self.applySettings()
+            }
+        }
+        let options = UIMenu(title: "Keyboard", image: UIImage(systemName: "keyboard"), children: [
+            toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
+            toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },
+            toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
+            toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
+        ])
+        return UIMenu(children: [open, options])
+    }
+
+    // MARK: Switching between keys and clips
+
+    @objc private func openClipboard() {
+        showClips(tab: tabControl.selectedSegmentIndex)
+    }
+
+    private func showClips(tab: Int) {
+        tabControl.selectedSegmentIndex = tab
+        applyRows()
+        showingClips = true
+        applyMode(animated: true)
+        captureIfNeeded()
+    }
+
+    @objc private func closeClipboard() {
         showingClips = false
-        applyMode()
-        updateAutoShift()
+        applyMode(animated: true)
     }
 
-    private func applyMode() {
-        for view in clipViews { view.isHidden = !showingClips }
-        typingView.isHidden = showingClips
-        updatePanelHeight()
+    private func applyMode(animated: Bool) {
+        let change = {
+            self.typingPage.isHidden = self.showingClips
+            self.clipsPage.isHidden = !self.showingClips
+        }
+        guard animated else { return change() }
+        UIView.transition(with: view, duration: 0.18,
+                          options: [.transitionCrossDissolve, .allowUserInteraction], animations: change)
     }
+
+    @objc private func tabChanged() {
+        applyRows()
+        if !activeSections.isEmpty {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: false)
+        }
+    }
+
+    // MARK: Inserting clips
+
+    private func insertClip(_ entry: ClipDigestEntry) {
+        let finish: (String) -> Void = { [weak self] text in
+            guard let self = self else { return }
+            self.lastOwnEdit = CACurrentMediaTime()
+            self.textDocumentProxy.insertText(text)
+            self.currentWord = ""
+            self.typedTail = String(text.suffix(4))
+            self.updateShift()
+            self.scheduleSuggestions()
+        }
+        guard entry.truncated else { return finish(entry.text) }
+        // Long clip: its digest text is shortened, so fetch the full text first.
+        ioQueue.async { [weak self] in
+            guard let self = self else { return }
+            let full = self.store.fullText(for: entry.id) ?? entry.text
+            DispatchQueue.main.async { finish(full) }
+        }
+    }
+
+    @objc private func pasteTapped() {
+        if hasFullAccess, let text = UIPasteboard.general.string, !text.isEmpty {
+            lastOwnEdit = CACurrentMediaTime()
+            textDocumentProxy.insertText(text)
+            currentWord = ""
+            typedTail = String(text.suffix(4))
+            updateShift()
+            scheduleSuggestions()
+        } else if let newest = snapshot.entries.first(where: { !$0.pinned }) ?? snapshot.entries.first {
+            insertClip(newest)
+        }
+    }
+
+    // MARK: The text field
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
-        // Our own keystrokes already set shift; only outside changes need a fresh look.
-        if CACurrentMediaTime() - lastOwnEdit < 0.25 { return }
-        typedTail = ""
-        updateAutoShift()
+        // Our own keystrokes already updated everything; only outside changes need a fresh read.
+        guard CACurrentMediaTime() - lastOwnEdit > 0.3 else { return }
+        readField()
     }
 
-    /// Reads the field's settings and the text before the cursor, then sets shift
-    /// and the return key. This talks to the host app, so it never runs per keystroke.
-    private func updateAutoShift() {
+    override func selectionDidChange(_ textInput: UITextInput?) {
+        super.selectionDidChange(textInput)
+        guard CACurrentMediaTime() - lastOwnEdit > 0.3 else { return }
+        readField()
+    }
+
+    /// Reads the field's settings and the text before the cursor, then updates shift,
+    /// the return key and suggestions. This talks to the host app, so it never runs per keystroke.
+    private func readField() {
         let proxy = textDocumentProxy
         autocapType = proxy.autocapitalizationType ?? .sentences
+        switch proxy.keyboardType ?? .default {
+        case .URL, .emailAddress, .webSearch, .twitter, .numberPad, .phonePad, .decimalPad,
+             .asciiCapableNumberPad, .namePhonePad:
+            fieldAllowsCorrection = false
+        default:
+            fieldAllowsCorrection = proxy.autocorrectionType != .no
+        }
         switch proxy.returnKeyType ?? .default {
         case .go, .next, .continue, .route, .join:
             typingView.setReturn(symbol: "arrow.right", prominent: true)
@@ -427,7 +706,19 @@ final class KeyboardViewController: UIInputViewController {
         default:
             typingView.setReturn(symbol: "return", prominent: false)
         }
-        typingView.setAutoShift(wantsShift(after: proxy.documentContextBeforeInput ?? ""))
+        let before = proxy.documentContextBeforeInput ?? ""
+        typedTail = String(before.suffix(4))
+        currentWord = String(before.reversed().prefix { Self.isWordCharacter($0) }.reversed())
+        updateShift()
+        scheduleSuggestions()
+    }
+
+    private static func isWordCharacter(_ c: Character) -> Bool {
+        c.isLetter || c.isNumber || c == "'" || c == "’"
+    }
+
+    private func updateShift() {
+        typingView.setAutoShift(wantsShift(after: typedTail))
     }
 
     /// Whether the next letter should be a capital, given the text before the cursor.
@@ -449,47 +740,230 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    @objc private func tabChanged() {
-        switch tabControl.selectedSegmentIndex {
-        case 1: emptyLabel.text = "No favourites yet.\nSwipe a clip and tap Favourite."
-        case 2: emptyLabel.text = "No snippets yet.\nSwipe a clip and tap Snippet."
-        default: emptyLabel.text = "Nothing logged yet.\nCopy something, then open this keyboard."
+    // MARK: Auto-correction and suggestions
+
+    /// The replacement space should make for `word`, if any.
+    private func correction(for word: String) -> String? {
+        guard autocorrectOn, fieldAllowsCorrection, !word.isEmpty else { return nil }
+        let lower = word.lowercased()
+        if let replacement = replacements[lower], replacement != word { return replacement }
+        if let fix = Self.quickFixes[lower] { return word == lower ? fix : nil }
+        // Leave names, acronyms and anything with digits alone.
+        guard word.count >= 3, word.allSatisfy({ $0.isLetter }),
+              word.dropFirst().allSatisfy({ $0.isLowercase }) else { return nil }
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
+                                                 wrap: false, language: checkerLanguage)
+        guard miss.location != NSNotFound,
+              let best = checker.guesses(forWordRange: range, in: word, language: checkerLanguage)?.first,
+              !best.contains(" ") else { return nil }
+        // Only small slips: one letter off, or two in a long word.
+        guard Self.editDistance(lower, best.lowercased()) <= (word.count >= 7 ? 2 : 1) else { return nil }
+        return Self.matchCase(best, like: word)
+    }
+
+    private static func matchCase(_ word: String, like typed: String) -> String {
+        guard let first = typed.first, first.isUppercase else { return word }
+        if typed.count > 1 && typed.allSatisfy({ !$0.isLetter || $0.isUppercase }) { return word.uppercased() }
+        return word.prefix(1).uppercased() + word.dropFirst()
+    }
+
+    /// Edit distance that counts a swap of two neighbouring letters as one slip.
+    private static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var d = Array(repeating: Array(repeating: 0, count: y.count + 1), count: x.count + 1)
+        for i in 0...x.count { d[i][0] = i }
+        for j in 0...y.count { d[0][j] = j }
+        for i in 1...x.count {
+            for j in 1...y.count {
+                let cost = x[i - 1] == y[j - 1] ? 0 : 1
+                d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost)
+                if i > 1, j > 1, x[i - 1] == y[j - 2], x[i - 2] == y[j - 1] {
+                    d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+                }
+            }
         }
-        applyRows()
+        return d[x.count][y.count]
     }
 
-    @objc private func insertSpace() {
-        textDocumentProxy.insertText(" ")
+    /// Suggestions are worked out a moment after typing pauses, so fast typing never waits on them.
+    private func scheduleSuggestions() {
+        suggestionWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.updateSuggestions() }
+        suggestionWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
     }
 
-    @objc private func insertReturn() {
-        textDocumentProxy.insertText("\n")
+    private func updateSuggestions() {
+        var next: [Suggestion] = []
+        let word = currentWord
+        if word.isEmpty {
+            // Nothing being typed: offer the two most recent clips.
+            for (i, entry) in snapshot.entries.enumerated() where !entry.pinned && next.count < 2 {
+                if !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    next.append(.clip(i))
+                }
+            }
+        } else {
+            next.append(.keep(word))
+            var seen: Set<String> = [word.lowercased()]
+            if let fix = correction(for: word) {
+                next.append(.word(fix, autocorrect: true))
+                seen.insert(fix.lowercased())
+            }
+            if word.allSatisfy({ $0.isLetter || $0 == "'" }) {
+                let range = NSRange(location: 0, length: (word as NSString).length)
+                let completions = checker.completions(forPartialWordRange: range, in: word,
+                                                      language: checkerLanguage) ?? []
+                let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
+                                                         wrap: false, language: checkerLanguage)
+                let guesses = miss.location == NSNotFound ? [] :
+                    (checker.guesses(forWordRange: range, in: word, language: checkerLanguage) ?? [])
+                for candidate in guesses + completions where next.count < 3 {
+                    let lower = candidate.lowercased()
+                    guard !seen.contains(lower), !candidate.contains(" ") else { continue }
+                    seen.insert(lower)
+                    next.append(.word(Self.matchCase(candidate, like: word), autocorrect: false))
+                }
+            }
+        }
+        suggestions = next
+        renderSuggestions()
     }
 
-    @objc private func startDeleting() {
+    private func renderSuggestions() {
+        for (i, button) in suggestionButtons.enumerated() {
+            var config = button.configuration ?? .plain()
+            var title = ""
+            var highlighted = false
+            if i < suggestions.count {
+                switch suggestions[i] {
+                case .keep(let word):
+                    // Quoted only when space would change it, as on the system keyboard.
+                    let willChange = suggestions.contains {
+                        if case .word(_, true) = $0 { return true }
+                        return false
+                    }
+                    title = willChange ? "“\(word)”" : word
+                case .word(let word, let autocorrect):
+                    title = word
+                    highlighted = autocorrect
+                case .clip(let index):
+                    let flat = snapshot.views.indices.contains(index)
+                        ? snapshot.views[index].text.replacingOccurrences(of: "\n", with: " ")
+                        : ""
+                    title = flat.count > 22 ? String(flat.prefix(22)) + "…" : flat
+                }
+            }
+            var attributes = AttributeContainer()
+            attributes.font = UIFont.systemFont(ofSize: 16, weight: highlighted ? .semibold : .regular)
+            config.attributedTitle = AttributedString(title, attributes: attributes)
+            config.background.backgroundColor = highlighted ? UIColor.label.withAlphaComponent(0.1) : .clear
+            button.configuration = config
+            button.isEnabled = !title.isEmpty
+        }
+        for (i, divider) in suggestionDividers.enumerated() {
+            divider.isHidden = i + 1 >= suggestions.count
+        }
+    }
+
+    @objc private func suggestionTapped(_ sender: UIButton) {
+        guard sender.tag < suggestions.count else { return }
+        switch suggestions[sender.tag] {
+        case .keep(let word):
+            // Keeping a word teaches it, so it is never corrected again.
+            UITextChecker.learnWord(word)
+            replaceCurrentWord(with: word)
+            insertPlain(" ")
+        case .word(let word, _):
+            replaceCurrentWord(with: word)
+            insertPlain(" ")
+        case .clip(let index):
+            guard snapshot.entries.indices.contains(index) else { return }
+            insertClip(snapshot.entries[index])
+        }
+    }
+
+    private func replaceCurrentWord(with word: String) {
+        let proxy = textDocumentProxy
+        lastOwnEdit = CACurrentMediaTime()
+        for _ in 0..<currentWord.count { proxy.deleteBackward() }
+        proxy.insertText(word)
+        currentWord = word
+        typedTail = String((typedTail + word).suffix(4))
+    }
+
+    /// Types text with no correction, then refreshes shift and suggestions.
+    private func insertPlain(_ text: String) {
+        lastOwnEdit = CACurrentMediaTime()
+        textDocumentProxy.insertText(text)
+        typedTail = String((typedTail + text).suffix(4))
+        if text.allSatisfy(Self.isWordCharacter) {
+            currentWord += text
+        } else {
+            currentWord = ""
+        }
+        updateShift()
+        scheduleSuggestions()
+    }
+
+    private func autocorrectCurrentWord() {
+        guard let fix = correction(for: currentWord), fix != currentWord else { return }
+        replaceCurrentWord(with: fix)
+    }
+
+    // MARK: Delete
+
+    private func deleteOnce() {
         lastOwnEdit = CACurrentMediaTime()
         textDocumentProxy.deleteBackward()
+        if !currentWord.isEmpty { currentWord.removeLast() }
+        if !typedTail.isEmpty { typedTail.removeLast() }
+    }
+
+    /// After a long hold, delete goes a word at a time, as on the system keyboard.
+    private func deleteWord() {
+        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let spaces = before.reversed().prefix { $0.isWhitespace }.count
+        let word = before.reversed().dropFirst(spaces).prefix { !$0.isWhitespace }.count
+        let count = max(1, min(spaces + word, 60))
+        lastOwnEdit = CACurrentMediaTime()
+        for _ in 0..<count { textDocumentProxy.deleteBackward() }
+        currentWord = ""
+        typedTail = ""
+    }
+
+    private func startDeleting() {
         stopDeleting()
-        deleteDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+        deleteOnce()
+        deleteRepeats = 0
+        deleteDelayTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self = self else { return }
-                self.startRepeatingDelete()
+                self?.repeatDelete()
             }
         }
     }
 
-    private func startRepeatingDelete() {
+    private func repeatDelete() {
         deleteRepeatTimer?.invalidate()
-        deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        let wordMode = deleteRepeats >= 14
+        deleteRepeatTimer = Timer.scheduledTimer(withTimeInterval: wordMode ? 0.2 : 0.085, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self else { return }
-                self.lastOwnEdit = CACurrentMediaTime()
-                self.textDocumentProxy.deleteBackward()
+                self.deleteRepeats += 1
+                if self.deleteRepeats >= 14 {
+                    self.deleteWord()
+                    if !wordMode { self.repeatDelete() }   // switch to the slower word pace once
+                } else {
+                    self.deleteOnce()
+                }
             }
         }
     }
 
-    @objc private func stopDeleting() {
+    private func stopDeleting() {
         deleteDelayTimer?.invalidate()
         deleteDelayTimer = nil
         deleteRepeatTimer?.invalidate()
@@ -502,26 +976,27 @@ final class KeyboardViewController: UIInputViewController {
 extension KeyboardViewController: TypingViewDelegate {
 
     func typingInsert(_ text: String) {
-        let proxy = textDocumentProxy
+        // Punctuation ends a word, so it corrects the word first, as on the system keyboard.
+        if ",.!?;:".contains(text) { autocorrectCurrentWord() }
+        insertPlain(text)
+    }
+
+    func typingSpace() {
         let now = CACurrentMediaTime()
-        lastOwnEdit = now
-        if text == " " {
-            let quick = now - lastSpaceTime < 0.7
-            lastSpaceTime = now
-            // Two quick spaces after a word become a full stop, like the stock keyboard.
-            if quick, typedTail.hasSuffix(" "),
-               let previous = typedTail.dropLast().last, previous.isLetter || previous.isNumber {
-                proxy.deleteBackward()
-                proxy.insertText(". ")
-                typedTail = ". "
-                lastSpaceTime = 0
-                typingView.setAutoShift(wantsShift(after: typedTail))
-                return
-            }
+        let quick = now - lastSpaceTime < 0.7
+        lastSpaceTime = now
+        // Two quick spaces after a word become a full stop.
+        if quick, typedTail.hasSuffix(" "),
+           let previous = typedTail.dropLast().last, previous.isLetter || previous.isNumber {
+            lastOwnEdit = now
+            textDocumentProxy.deleteBackward()
+            typedTail.removeLast()
+            insertPlain(". ")
+            lastSpaceTime = 0
+            return
         }
-        proxy.insertText(text)
-        typedTail = String((typedTail + text).suffix(4))
-        typingView.setAutoShift(wantsShift(after: typedTail))
+        autocorrectCurrentWord()
+        insertPlain(" ")
     }
 
     func typingDeleteBegan() {
@@ -529,22 +1004,25 @@ extension KeyboardViewController: TypingViewDelegate {
     }
 
     func typingDeleteEnded() {
-        typedTail = ""
-        lastOwnEdit = 0
         stopDeleting()
-        updateAutoShift()
+        // One read after the finger lifts puts the word and shift right again.
+        lastOwnEdit = 0
+        readField()
     }
 
     func typingReturn() {
-        typedTail = "\n"
-        lastOwnEdit = CACurrentMediaTime()
-        insertReturn()
-        typingView.setAutoShift(wantsShift(after: typedTail))
+        autocorrectCurrentWord()
+        insertPlain("\n")
     }
 
-    func typingShowClips() {
-        showingClips = true
-        applyMode()
+    func typingMoveCursor(by offset: Int) {
+        lastOwnEdit = CACurrentMediaTime()
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+    }
+
+    func typingCursorMoveEnded() {
+        lastOwnEdit = 0
+        readField()
     }
 }
 
@@ -559,42 +1037,55 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
         return activeSections[indexPath.section].indices[indexPath.row]
     }
 
-    func numberOfSections(in tableView: UITableView) -> Int {
-        activeSections.count
+    private static let cardColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 1, alpha: 0.85)
+    }
+    private static let pressedCardColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.28) : UIColor(white: 0.85, alpha: 1)
     }
 
-    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        activeSections[section].title
+    func numberOfSections(in tableView: UITableView) -> Int {
+        activeSections.count
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         activeSections[section].indices.count
     }
 
-    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = tableView.dequeueReusableCell(withIdentifier: Self.cellID, for: indexPath)
-        guard let i = index(at: indexPath) else { return cell }
-        let view = snapshot.views[i]
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        let header = tableView.dequeueReusableHeaderFooterView(withIdentifier: "header")
+        var content = UIListContentConfiguration.groupedHeader()
+        content.text = activeSections[section].title
+        header?.contentConfiguration = content
+        return header
+    }
 
-        var content = cell.defaultContentConfiguration()
-        content.text = view.heading
-        content.textProperties.numberOfLines = 1
-        content.textProperties.font = .preferredFont(forTextStyle: .callout)
-        content.secondaryAttributedText = view.secondary
-        content.secondaryTextProperties.numberOfLines = 2
-        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
-        if view.pinned {
-            content.image = UIImage(systemName: "star.fill")
-            content.imageProperties.tintColor = .systemYellow
-        }
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "clip", for: indexPath)
+        guard let i = index(at: indexPath) else { return cell }
+        let row = snapshot.views[i]
+
+        var content = UIListContentConfiguration.cell()
+        content.text = row.text
+        content.textProperties.numberOfLines = 3
+        content.textProperties.font = .systemFont(ofSize: 16)
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
         cell.contentConfiguration = content
-        // Card look: a rounded tile per clip, with a coloured stripe for its type.
-        var background = UIBackgroundConfiguration.clear()
-        background.backgroundColor = .tertiarySystemFill
-        background.cornerRadius = 12
-        background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 6, bottom: 3, trailing: 6)
-        cell.backgroundConfiguration = background
-        cell.backgroundColor = .clear
+
+        if row.pinned || row.snippet {
+            let image = UIImageView(image: UIImage(systemName: row.pinned ? "star.fill" : "text.badge.star"))
+            image.tintColor = row.pinned ? .systemYellow : .systemIndigo
+            image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13)
+            cell.accessoryView = image
+        } else {
+            cell.accessoryView = nil
+        }
+        cell.configurationUpdateHandler = { cell, state in
+            var background = UIBackgroundConfiguration.listGroupedCell().updated(for: state)
+            background.backgroundColor = state.isHighlighted || state.isSelected
+                ? Self.pressedCardColor : Self.cardColor
+            cell.backgroundConfiguration = background
+        }
         return cell
     }
 
@@ -609,17 +1100,8 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         guard let i = index(at: indexPath) else { return }
-        let entry = snapshot.entries[i]
-        guard entry.truncated else {
-            textDocumentProxy.insertText(entry.text)
-            return
-        }
-        // Long clip: its digest text is shortened, so fetch the full text first.
-        ioQueue.async { [weak self] in
-            guard let self = self else { return }
-            let full = self.store.fullText(for: entry.id) ?? entry.text
-            DispatchQueue.main.async { self.textDocumentProxy.insertText(full) }
-        }
+        insertClip(snapshot.entries[i])
+        closeClipboard()
     }
 
     func tableView(_ tableView: UITableView,
@@ -627,23 +1109,55 @@ extension KeyboardViewController: UITableViewDataSource, UITableViewDelegate {
         guard let i = index(at: indexPath) else { return nil }
         let item = snapshot.entries[i]
 
-        let delete = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in
-            guard let self = self else { return done(false) }
-            self.mutate { $0.remove(id: item.id) }
+        let delete = UIContextualAction(style: .destructive, title: nil) { [weak self] _, _, done in
+            self?.mutate { $0.remove(id: item.id) }
             done(true)
         }
-        let snippet = UIContextualAction(style: .normal, title: item.snippet == true ? "Unsnippet" : "Snippet") { [weak self] _, _, done in
-            guard let self = self else { return done(false) }
-            self.mutate { $0.toggleSnippet(id: item.id) }
+        delete.image = UIImage(systemName: "trash")
+        let favorite = UIContextualAction(style: .normal, title: nil) { [weak self] _, _, done in
+            self?.mutate { $0.togglePin(id: item.id) }
             done(true)
         }
+        favorite.image = UIImage(systemName: item.pinned ? "star.slash" : "star")
+        favorite.backgroundColor = .systemYellow
+        let snippet = UIContextualAction(style: .normal, title: nil) { [weak self] _, _, done in
+            self?.mutate { $0.toggleSnippet(id: item.id) }
+            done(true)
+        }
+        snippet.image = UIImage(systemName: "text.badge.star")
         snippet.backgroundColor = .systemIndigo
-        let favourite = UIContextualAction(style: .normal, title: item.pinned ? "Unfavourite" : "Favourite") { [weak self] _, _, done in
-            guard let self = self else { return done(false) }
-            self.mutate { $0.togglePin(id: item.id) }
-            done(true)
+        return UISwipeActionsConfiguration(actions: [delete, favorite, snippet])
+    }
+
+    func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
+                   point: CGPoint) -> UIContextMenuConfiguration? {
+        guard let i = index(at: indexPath) else { return nil }
+        let item = snapshot.entries[i]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            var actions: [UIMenuElement] = [
+                UIAction(title: "Insert", image: UIImage(systemName: "text.insert")) { _ in
+                    self?.insertClip(item)
+                    self?.closeClipboard()
+                },
+                UIAction(title: item.pinned ? "Remove from Favorites" : "Add to Favorites",
+                         image: UIImage(systemName: item.pinned ? "star.slash" : "star")) { _ in
+                    self?.mutate { $0.togglePin(id: item.id) }
+                },
+                UIAction(title: item.snippet == true ? "Remove from Snippets" : "Save as Snippet",
+                         image: UIImage(systemName: "text.badge.star")) { _ in
+                    self?.mutate { $0.toggleSnippet(id: item.id) }
+                },
+            ]
+            if self?.hasFullAccess == true {
+                actions.insert(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in
+                    UIPasteboard.general.string = item.text
+                }, at: 1)
+            }
+            let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                self?.mutate { $0.remove(id: item.id) }
+            }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: actions),
+                                     UIMenu(options: .displayInline, children: [delete])])
         }
-        favourite.backgroundColor = .systemYellow
-        return UISwipeActionsConfiguration(actions: [delete, favourite, snippet])
     }
 }

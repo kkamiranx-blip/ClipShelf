@@ -190,8 +190,9 @@ struct ClipHistory: Codable, Equatable {
         return true
     }
 
+    /// Clears ordinary history. Favourites and snippets are kept.
     mutating func clearUnpinned() {
-        items.removeAll { !$0.pinned }
+        items.removeAll { !$0.pinned && !$0.isSnippet }
     }
 
     mutating func setMaxItems(_ value: Int) {
@@ -199,11 +200,11 @@ struct ClipHistory: Codable, Equatable {
         trim()
     }
 
-    /// Drops the oldest unpinned items beyond `maxItems`.
+    /// Drops the oldest ordinary items beyond `maxItems`. Favourites and snippets never expire.
     private mutating func trim() {
         var unpinnedSeen = 0
         items.removeAll { item in
-            guard !item.pinned else { return false }
+            guard !item.pinned, !item.isSnippet else { return false }
             unpinnedSeen += 1
             return unpinnedSeen > maxItems
         }
