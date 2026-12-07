@@ -128,10 +128,10 @@ final class TypingView: UIView {
 
     // MARK: Look
 
-    /// Measured from the iOS 26 system keyboard: 6 pt between keys, 11 pt between rows,
-    /// and one fill colour for every key.
-    private static let gapX: CGFloat = 3
-    private static let rowGapFraction: CGFloat = 0.204
+    /// System key size, corner radius and single fill colour, with tighter gaps than
+    /// the system keyboard: 4.5 pt between keys and 6 pt between rows.
+    private static let gapX: CGFloat = 2.25
+    private static let rowGapFraction: CGFloat = 0.12
     private static let sideMargin: CGFloat = 3
     private static let cornerRadius: CGFloat = 8.5
     /// The number row is a little shorter than the letter rows.
@@ -282,8 +282,8 @@ final class TypingView: UIView {
                 if showsHints, case .char(let value) = key.action, let symbol = Self.alternates[value]?.first {
                     let hint = UILabel()
                     hint.text = symbol
-                    hint.font = .systemFont(ofSize: 9, weight: .regular)
-                    hint.textColor = .tertiaryLabel
+                    hint.font = .systemFont(ofSize: 11.5, weight: .medium)
+                    hint.textColor = UIColor.label.withAlphaComponent(0.78)
                     key.view.addSubview(hint)
                     key.hint = hint
                 }
@@ -397,7 +397,7 @@ final class TypingView: UIView {
                     roundedRect: key.view.bounds, cornerRadius: Self.cornerRadius).cgPath
                 if let hint = key.hint {
                     hint.sizeToFit()
-                    hint.frame.origin = CGPoint(x: frame.width - hint.frame.width - 4, y: 2)
+                    hint.frame.origin = CGPoint(x: frame.width - hint.frame.width - 4, y: 1.5)
                 }
                 key.label.frame = key.view.bounds
                 key.icon.frame = key.view.bounds

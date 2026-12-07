@@ -13,7 +13,7 @@ final class KeyboardViewController: UIInputViewController {
     private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
     private static let toolbarHeight: CGFloat = 50
-    private static let rowPitch: CGFloat = 54
+    private static let rowPitch: CGFloat = 48
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -448,8 +448,9 @@ final class KeyboardViewController: UIInputViewController {
         return config
     }
 
-    private func styleCircle(_ button: UIButton, symbol: String, label: String) {
+    private func styleCircle(_ button: UIButton, symbol: String, label: String, symbolSize: CGFloat = 15) {
         var config = glassConfiguration()
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .medium)
         config.image = UIImage(systemName: symbol)
         config.contentInsets = .zero
         button.configuration = config
@@ -495,7 +496,7 @@ final class KeyboardViewController: UIInputViewController {
         menuButton.showsMenuAsPrimaryAction = true
         styleCircle(emojiButton, symbol: "face.smiling", label: "Emoji bar")
         emojiButton.addTarget(self, action: #selector(toggleEmojiBar), for: .touchUpInside)
-        styleCircle(pasteButton, symbol: "doc.on.clipboard", label: "Paste")
+        styleCircle(pasteButton, symbol: "doc.on.clipboard", label: "Paste", symbolSize: 12.5)
         pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
         styleCircle(clipsButton, symbol: "list.clipboard", label: "Clipboard")
         clipsButton.addTarget(self, action: #selector(openClipboard), for: .touchUpInside)
@@ -604,7 +605,8 @@ final class KeyboardViewController: UIInputViewController {
         suggestionRow.isHidden = on
         emojiScroll.isHidden = !on
         var config = emojiButton.configuration
-        config?.image = UIImage(systemName: on ? "textformat.abc" : "face.smiling")
+        config?.image = UIImage(systemName: on ? "keyboard" : "face.smiling")
+        config?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: on ? 12.5 : 15, weight: .medium)
         emojiButton.configuration = config
         emojiButton.accessibilityLabel = on ? "Word suggestions" : "Emoji bar"
     }
