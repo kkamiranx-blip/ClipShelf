@@ -12,8 +12,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
-    private static let toolbarHeight: CGFloat = 44
-    private static let rowPitch: CGFloat = 48
+    private static let toolbarHeight: CGFloat = 50
+    private static let rowPitch: CGFloat = 54
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -77,6 +77,14 @@ final class KeyboardViewController: UIInputViewController {
     private var hapticsOn: Bool {
         get { defaults.object(forKey: "haptics") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "haptics") }
+    }
+    private var hintsOn: Bool {
+        get { defaults.object(forKey: "keyHints") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "keyHints") }
+    }
+    private var darkerOn: Bool {
+        get { defaults.object(forKey: "darker") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "darker") }
     }
     private var emojiBarOn: Bool {
         get { defaults.bool(forKey: "emojiBar") }
@@ -251,6 +259,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateShade() {
+        guard darkerOn else { return shade.opacity = 0 }
         shade.opacity = traitCollection.userInterfaceStyle == .dark ? 0.42 : 0.07
     }
 
@@ -276,7 +285,8 @@ final class KeyboardViewController: UIInputViewController {
     private func updateHeight() {
         let compact = traitCollection.verticalSizeClass == .compact
         let toolbar = compact ? Self.compactToolbarHeight : Self.toolbarHeight
-        let pitch = compact ? Self.compactRowPitch : Self.rowPitch
+        // The system keyboard's rows are a little taller on the widest phones.
+        let pitch = compact ? Self.compactRowPitch : (view.bounds.width >= 428 ? Self.rowPitch + 2 : Self.rowPitch)
         let rows = 4 + (numberRowOn ? TypingView.numberRowWeight : 0)
         toolbarHeightConstraints.forEach { $0.constant = toolbar }
         heightConstraint?.constant = Self.topPadding + toolbar + pitch * rows + Self.bottomPadding
@@ -286,6 +296,8 @@ final class KeyboardViewController: UIInputViewController {
         typingView.showsNumberRow = numberRowOn
         typingView.clicksOn = clicksOn
         typingView.hapticsOn = hapticsOn
+        typingView.showsHints = hintsOn
+        updateShade()
         menuButton.menu = makeMenu()
         updateHeight()
     }
@@ -432,7 +444,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         config.baseForegroundColor = .label
         config.cornerStyle = .capsule
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         return config
     }
 
@@ -444,8 +456,8 @@ final class KeyboardViewController: UIInputViewController {
         button.accessibilityLabel = label
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 32),
-            button.heightAnchor.constraint(equalToConstant: 32),
+            button.widthAnchor.constraint(equalToConstant: 36),
+            button.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
 
@@ -750,6 +762,8 @@ final class KeyboardViewController: UIInputViewController {
         }
         let options = UIMenu(title: "Keyboard", image: UIImage(systemName: "keyboard"), children: [
             toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
+            toggle("Key Symbols", "character.textbox", hintsOn) { $0.hintsOn = $1 },
+            toggle("Darker Background", "moon", darkerOn) { $0.darkerOn = $1 },
             toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
             toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
