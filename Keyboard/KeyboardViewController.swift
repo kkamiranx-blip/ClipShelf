@@ -12,8 +12,11 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let topPadding: CGFloat = 1
     private static let bottomPadding: CGFloat = 2
-    private static let toolbarHeight: CGFloat = 42
-    private static let rowPitch: CGFloat = 48
+    private static let toolbarHeight: CGFloat = 48
+    /// Key height before the user's own adjustment; the row gap is added on top.
+    private static let keyHeight: CGFloat = 42
+    /// (half gap between keys, gap between rows) for each Key Spacing choice.
+    private static let spacings: [(CGFloat, CGFloat)] = [(1.5, 4), (2.25, 6), (3, 8), (3, 11)]
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -77,6 +80,25 @@ final class KeyboardViewController: UIInputViewController {
     private var hapticsOn: Bool {
         get { defaults.object(forKey: "haptics") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "haptics") }
+    }
+    private var keyHeightStep: Int {
+        get { defaults.integer(forKey: "keyHeightStep") }
+        set { defaults.set(newValue, forKey: "keyHeightStep") }
+    }
+    private var spacingChoice: Int {
+        get { defaults.object(forKey: "keySpacing") as? Int ?? 1 }
+        set { defaults.set(newValue, forKey: "keySpacing") }
+    }
+    private var spacing: (CGFloat, CGFloat) {
+        Self.spacings[min(max(spacingChoice, 0), Self.spacings.count - 1)]
+    }
+    private var lowerLetterSize: Int {
+        get { defaults.object(forKey: "lowerLetterSize") as? Int ?? 25 }
+        set { defaults.set(newValue, forKey: "lowerLetterSize") }
+    }
+    private var capsLetterSize: Int {
+        get { defaults.object(forKey: "capsLetterSize") as? Int ?? 25 }
+        set { defaults.set(newValue, forKey: "capsLetterSize") }
     }
     private var hintsOn: Bool {
         get { defaults.object(forKey: "keyHints") as? Bool ?? true }
@@ -295,7 +317,8 @@ final class KeyboardViewController: UIInputViewController {
         let compact = traitCollection.verticalSizeClass == .compact
         let toolbar = compact ? Self.compactToolbarHeight : Self.toolbarHeight
         // The system keyboard's rows are a little taller on the widest phones.
-        let pitch = compact ? Self.compactRowPitch : (view.bounds.width >= 428 ? Self.rowPitch + 2 : Self.rowPitch)
+        let key = Self.keyHeight + (view.bounds.width >= 428 ? 2 : 0) + CGFloat(keyHeightStep)
+        let pitch = compact ? Self.compactRowPitch : key + spacing.1
         let rows = 4 + (numberRowOn ? TypingView.numberRowWeight : 0)
         toolbarHeightConstraints.forEach { $0.constant = toolbar }
         heightConstraint?.constant = Self.topPadding + toolbar + pitch * rows + Self.bottomPadding
@@ -306,6 +329,10 @@ final class KeyboardViewController: UIInputViewController {
         typingView.clicksOn = clicksOn
         typingView.hapticsOn = hapticsOn
         typingView.showsHints = hintsOn
+        typingView.keyGap = spacing.0
+        typingView.rowGap = spacing.1
+        typingView.letterSize = CGFloat(lowerLetterSize)
+        typingView.capsSize = CGFloat(capsLetterSize)
         if emojiBarOn { buildEmojiBar() }
         updateShade()
         menuButton.menu = makeMenu()
@@ -475,8 +502,13 @@ final class KeyboardViewController: UIInputViewController {
     private func buildInterface() {
         let root = view!
         let black = UIColor.black.cgColor
-        shade.colors = [UIColor.clear.cgColor, black, black, UIColor.clear.cgColor]
-        shade.locations = [0, 0.07, 0.9, 1]
+        // Solid right up to the top edge, so no lighter band shows above the top bar.
+        shade.colors = [black, black, UIColor.clear.cgColor]
+        shade.locations = [0, 0.9, 1]
+        shade.cornerRadius = 27
+        shade.cornerCurve = .continuous
+        shade.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        shade.masksToBounds = true
         root.layer.insertSublayer(shade, at: 0)
         updateShade()
         for page in [typingPage, clipsPage] {
@@ -569,7 +601,8 @@ final class KeyboardViewController: UIInputViewController {
             toolbar.addSubview(item)
         }
         for button in [menuButton, emojiButton, pasteButton, clipsButton] {
-            button.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor).isActive = true
+            // Pinned near the top edge, so the space sits between the bar and the keys.
+            button.topAnchor.constraint(equalTo: toolbar.topAnchor, constant: 3).isActive = true
         }
 
         typingView.delegate = self
@@ -590,8 +623,8 @@ final class KeyboardViewController: UIInputViewController {
             pasteButton.trailingAnchor.constraint(equalTo: clipsButton.leadingAnchor, constant: -6),
             middle.leadingAnchor.constraint(equalTo: emojiButton.trailingAnchor, constant: 6),
             middle.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
-            middle.topAnchor.constraint(equalTo: toolbar.topAnchor),
-            middle.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor),
+            middle.centerYAnchor.constraint(equalTo: menuButton.centerYAnchor),
+            middle.heightAnchor.constraint(equalToConstant: 42),
             typingView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             typingView.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
             typingView.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
@@ -693,7 +726,7 @@ final class KeyboardViewController: UIInputViewController {
             picker = existing
             picker.refresh()
         } else {
-            picker = EmojiPickerView(directory: location.directory, headerHeight: Self.toolbarHeight)
+            picker = EmojiPickerView(directory: location.directory, headerHeight: 42)
             picker.isHidden = true
             picker.onDone = { [weak self] in
                 guard let self = self else { return }
@@ -832,7 +865,28 @@ final class KeyboardViewController: UIInputViewController {
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
             toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
         ])
-        return UIMenu(children: [open, options])
+        func pick(_ title: String, _ symbol: String, _ current: Int, _ choices: [(String, Int)],
+                  _ set: @escaping (KeyboardViewController, Int) -> Void) -> UIMenu {
+            UIMenu(title: title, image: UIImage(systemName: symbol), options: .singleSelection,
+                   children: choices.map { name, value in
+                UIAction(title: name, state: value == current ? .on : .off) { [weak self] _ in
+                    guard let self = self else { return }
+                    set(self, value)
+                    self.applySettings()
+                }
+            })
+        }
+        let letterChoices = [("Smallest", 19), ("Small", 21), ("Medium", 23), ("Default", 25),
+                             ("Large", 27), ("Larger", 29), ("Largest", 31)]
+        let sizes = UIMenu(title: "Sizes", image: UIImage(systemName: "textformat.size"), children: [
+            pick("Key Height", "arrow.up.and.down", keyHeightStep,
+                 [("Shortest", -8), ("Shorter", -4), ("Default", 0), ("Taller", 4), ("Tallest", 8)]) { $0.keyHeightStep = $1 },
+            pick("Key Spacing", "arrow.left.and.right", spacingChoice,
+                 [("Tight", 0), ("Default", 1), ("Wide", 2), ("Apple", 3)]) { $0.spacingChoice = $1 },
+            pick("Lowercase Letters", "textformat.size.smaller", lowerLetterSize, letterChoices) { $0.lowerLetterSize = $1 },
+            pick("Capital Letters", "textformat.size.larger", capsLetterSize, letterChoices) { $0.capsLetterSize = $1 },
+        ])
+        return UIMenu(children: [open, options, sizes])
     }
 
     // MARK: Switching between keys and clips

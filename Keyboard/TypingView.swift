@@ -65,6 +65,21 @@ final class TypingView: UIView {
         didSet { if oldValue != showsNumberRow { rebuild() } }
     }
     var hapticsOn = true
+    /// Half the gap between neighbouring keys, in points.
+    var keyGap: CGFloat = 2.25 {
+        didSet { if oldValue != keyGap { setNeedsLayout() } }
+    }
+    /// The gap between rows, in points.
+    var rowGap: CGFloat = 6 {
+        didSet { if oldValue != rowGap { setNeedsLayout() } }
+    }
+    /// Letter sizes on the keys: one for lowercase, digits and symbols, one for capitals.
+    var letterSize: CGFloat = 25 {
+        didSet { if oldValue != letterSize { refreshLabels() } }
+    }
+    var capsSize: CGFloat = 25 {
+        didSet { if oldValue != capsSize { refreshLabels() } }
+    }
     /// The small swipe-up symbols in the key corners.
     var showsHints = true {
         didSet { if oldValue != showsHints { rebuild() } }
@@ -132,8 +147,6 @@ final class TypingView: UIView {
 
     /// System key size, corner radius and single fill colour, with tighter gaps than
     /// the system keyboard: 4.5 pt between keys and 6 pt between rows.
-    private static let gapX: CGFloat = 2.25
-    private static let rowGapFraction: CGFloat = 0.12
     private static let sideMargin: CGFloat = 3
     private static let cornerRadius: CGFloat = 8.5
     /// The number row is a little shorter than the letter rows.
@@ -152,7 +165,6 @@ final class TypingView: UIView {
             ? UIColor(white: 1, alpha: 0.44)
             : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
     }
-    private static let letterFont = UIFont.systemFont(ofSize: 25, weight: .regular)
     private static let wordFont = UIFont.systemFont(ofSize: 16, weight: .regular)
     private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
 
@@ -291,11 +303,7 @@ final class TypingView: UIView {
                 }
                 key.label.textAlignment = .center
                 key.label.textColor = .label
-                if case .char = key.action {
-                    key.label.font = Self.letterFont
-                } else {
-                    key.label.font = Self.wordFont
-                }
+                key.label.font = Self.wordFont   // letter keys get their size in refreshLabels
                 key.icon.contentMode = .center
                 key.icon.preferredSymbolConfiguration = Self.iconConfig
                 key.view.addSubview(key.label)
@@ -332,10 +340,15 @@ final class TypingView: UIView {
     /// Text and icons only, so a shift change costs almost nothing.
     private func refreshLabels() {
         let upper = page == .letters && shifted
+        let lowerFont = UIFont.systemFont(ofSize: letterSize, weight: .regular)
+        let capsFont = UIFont.systemFont(ofSize: capsSize, weight: .regular)
         for row in rows {
             for key in row {
                 switch key.action {
-                case .char(let value): key.label.text = upper ? value.uppercased() : value
+                case .char(let value):
+                    let capital = upper && value.uppercased() != value
+                    key.label.text = upper ? value.uppercased() : value
+                    key.label.font = capital ? capsFont : lowerFont
                 case .space: key.label.text = nil
                 case .symbols: key.label.text = "123"
                 case .altSymbols: key.label.text = "#+="
@@ -373,7 +386,7 @@ final class TypingView: UIView {
         for (r, row) in rows.enumerated() {
             let rowHeight = unitHeight * weights[r]
             rowBottoms.append(y + rowHeight)
-            let insetY = rowHeight * Self.rowGapFraction / 2
+            let insetY = min(rowGap, rowHeight * 0.4) / 2
             let isBottom = r == rows.count - 1
             let globeUnits: CGFloat = isBottom && showsGlobe ? 1.25 : 0
             let total = row.reduce(0) { $0 + $1.units } + globeUnits
@@ -381,7 +394,7 @@ final class TypingView: UIView {
             for (i, key) in row.enumerated() {
                 let width = key.units * unit
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
-                var frame = key.cell.insetBy(dx: Self.gapX, dy: insetY)
+                var frame = key.cell.insetBy(dx: keyGap, dy: insetY)
                 // Shift and delete are drawn narrower than their touch area, leaving a gap to the letters.
                 if !isBottom {
                     switch key.action {
@@ -413,7 +426,7 @@ final class TypingView: UIView {
                 if isBottom && i == 0 && showsGlobe {
                     let globeWidth = globeUnits * unit
                     globeButton.frame = CGRect(x: x, y: y, width: globeWidth, height: rowHeight)
-                        .insetBy(dx: Self.gapX, dy: insetY)
+                        .insetBy(dx: keyGap, dy: insetY)
                     x += globeWidth
                 }
             }
