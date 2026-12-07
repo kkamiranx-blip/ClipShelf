@@ -1031,7 +1031,8 @@ final class KeyboardViewController: UIInputViewController {
         } else {
             next.append(.keep(word))
             if let fix = fix { next.append(.word(fix, autocorrect: true)) }
-            for other in others where next.count < 3 { next.append(.word(other, autocorrect: false)) }
+            // Two wide slots read better than three cramped ones between the fixed buttons.
+            for other in others where next.count < 2 { next.append(.word(other, autocorrect: false)) }
         }
         suggestions = next
         renderSuggestions()
@@ -1067,6 +1068,7 @@ final class KeyboardViewController: UIInputViewController {
             config.background.backgroundColor = highlighted ? UIColor.label.withAlphaComponent(0.1) : .clear
             button.configuration = config
             button.isEnabled = !title.isEmpty
+            button.isHidden = i >= suggestions.count
         }
         for (i, divider) in suggestionDividers.enumerated() {
             divider.isHidden = i + 1 >= suggestions.count
