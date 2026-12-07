@@ -10,9 +10,9 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: Sizes (points), measured against the iOS 26 keyboard
 
-    private static let topPadding: CGFloat = 4
+    private static let topPadding: CGFloat = 1
     private static let bottomPadding: CGFloat = 2
-    private static let toolbarHeight: CGFloat = 50
+    private static let toolbarHeight: CGFloat = 42
     private static let rowPitch: CGFloat = 48
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
@@ -133,6 +133,9 @@ final class KeyboardViewController: UIInputViewController {
     private var heightConstraint: NSLayoutConstraint?
     private var toolbarHeightConstraints: [NSLayoutConstraint] = []
     private var showingClips = false
+    private var showingEmojiPicker = false
+    /// Built the first time it is opened.
+    private var emojiPicker: EmojiPickerView?
 
     private var activeSections: [ClipSection] {
         switch tabControl.selectedSegmentIndex {
@@ -212,6 +215,7 @@ final class KeyboardViewController: UIInputViewController {
         // An empty label takes no height, so the list moves up when the note isn't needed.
         accessNote.text = hasFullAccess ? nil : Self.accessText
         showingClips = false
+        showingEmojiPicker = false
         applyMode(animated: false)
         typingView.resetPage()
         applySettings()
@@ -265,7 +269,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func updateShade() {
         guard darkerOn else { return shade.opacity = 0 }
-        shade.opacity = traitCollection.userInterfaceStyle == .dark ? 0.42 : 0.07
+        shade.opacity = traitCollection.userInterfaceStyle == .dark ? 0.56 : 0.1
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -669,7 +673,49 @@ final class KeyboardViewController: UIInputViewController {
         } else if recentEmojiOn {
             for emoji in recentEmoji + Self.starterEmoji { add(emoji, isPinned: false) }
         }
+        // The last item opens the grid for choosing which emoji are fixed.
+        var plus = UIButton.Configuration.plain()
+        plus.image = UIImage(systemName: "plus.circle")
+        plus.baseForegroundColor = .secondaryLabel
+        plus.contentInsets = .zero
+        let choose = UIButton(configuration: plus)
+        choose.accessibilityLabel = "Choose emoji"
+        choose.widthAnchor.constraint(equalToConstant: 38).isActive = true
+        choose.addTarget(self, action: #selector(openEmojiPicker), for: .touchUpInside)
+        emojiStack.addArrangedSubview(choose)
         emojiScroll.contentOffset = .zero
+    }
+
+    /// Opens the grid for choosing fixed emoji, in place of the keys.
+    @objc private func openEmojiPicker() {
+        let picker: EmojiPickerView
+        if let existing = emojiPicker {
+            picker = existing
+            picker.refresh()
+        } else {
+            picker = EmojiPickerView(directory: location.directory, headerHeight: Self.toolbarHeight)
+            picker.isHidden = true
+            picker.onDone = { [weak self] in
+                guard let self = self else { return }
+                self.showingEmojiPicker = false
+                self.emojiBarOn = true
+                self.applyEmojiMode(rebuild: true)
+                self.applyMode(animated: true)
+            }
+            picker.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(picker)
+            NSLayoutConstraint.activate([
+                picker.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.topPadding),
+                picker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                picker.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                picker.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -Self.bottomPadding),
+            ])
+            emojiPicker = picker
+        }
+        picker.hapticsOn = hapticsOn
+        showingClips = false
+        showingEmojiPicker = true
+        applyMode(animated: true)
     }
 
     private func changePins(_ body: (inout [String]) -> Void) {
@@ -765,6 +811,9 @@ final class KeyboardViewController: UIInputViewController {
             UIAction(title: "Snippets", image: UIImage(systemName: "text.badge.star")) { [weak self] _ in
                 self?.showClips(tab: 2)
             },
+            UIAction(title: "Choose Emoji", image: UIImage(systemName: "face.smiling")) { [weak self] _ in
+                self?.openEmojiPicker()
+            },
         ])
         func toggle(_ title: String, _ symbol: String, _ isOn: Bool,
                     _ set: @escaping (KeyboardViewController, Bool) -> Void) -> UIAction {
@@ -796,6 +845,7 @@ final class KeyboardViewController: UIInputViewController {
         tabControl.selectedSegmentIndex = tab
         applyRows()
         showingClips = true
+        showingEmojiPicker = false
         applyMode(animated: true)
         captureIfNeeded()
     }
@@ -807,8 +857,9 @@ final class KeyboardViewController: UIInputViewController {
 
     private func applyMode(animated: Bool) {
         let change = {
-            self.typingPage.isHidden = self.showingClips
+            self.typingPage.isHidden = self.showingClips || self.showingEmojiPicker
             self.clipsPage.isHidden = !self.showingClips
+            self.emojiPicker?.isHidden = !self.showingEmojiPicker
         }
         guard animated else { return change() }
         UIView.transition(with: view, duration: 0.18,

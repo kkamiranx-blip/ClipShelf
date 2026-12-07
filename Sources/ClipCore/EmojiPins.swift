@@ -20,7 +20,7 @@ enum EmojiPins {
     }
 
     /// Splits typed text into single emoji, dropping repeats and anything that is not an emoji.
-    static func parse(_ text: String) -> [String] {
+    static func parse(_ text: String, limit: Int = EmojiPins.limit) -> [String] {
         var seen = Set<String>()
         var out: [String] = []
         for character in text {
@@ -32,6 +32,6 @@ enum EmojiPins {
             let one = String(character)
             if isEmoji && seen.insert(one).inserted { out.append(one) }
         }
-        return Array(out.prefix(limit))
+        return limit >= out.count ? out : Array(out.prefix(limit))
     }
 }
