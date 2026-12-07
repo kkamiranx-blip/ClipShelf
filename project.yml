@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "33"
+    CURRENT_PROJECT_VERSION: "34"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
     # The IPA is built unsigned; your sideloading tool signs it with your Apple ID.
@@ -22,7 +22,6 @@ targets:
     platform: iOS
     sources:
       - path: App
-      - path: Shared
       - path: Sources/ClipCore
     info:
       path: App/Info.plist
@@ -44,6 +43,8 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.clipshelf.app
+        # Only takes effect once Increased Memory Limit is switched on for the App ID.
+        com.apple.developer.kernel.increased-memory-limit: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app
@@ -51,7 +52,6 @@ targets:
     dependencies:
       - target: ClipShelfKeyboard
         embed: true
-      - target: ClipShelfControl
         embed: true
   ClipShelfKeyboard:
     type: app-extension
@@ -78,33 +78,11 @@ targets:
       properties:
         com.apple.security.application-groups:
           - group.com.clipshelf.app
+        # Only takes effect once Increased Memory Limit is switched on for the App ID.
+        com.apple.developer.kernel.increased-memory-limit: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app.keyboard
-  ClipShelfControl:
-    type: app-extension
-    platform: iOS
-    deploymentTarget: "18.0"
-    sources:
-      - path: Control
-      - path: Shared
-      - path: Sources/ClipCore
-    entitlements:
-      path: Control/ClipShelfControl.entitlements
-      properties:
-        com.apple.security.application-groups:
-          - group.com.clipshelf.app
-    info:
-      path: Control/Info.plist
-      properties:
-        CFBundleDisplayName: ClipShelf
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.clipshelf.app.control
 schemes:
   ClipShelf:
     build:

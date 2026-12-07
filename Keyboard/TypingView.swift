@@ -85,7 +85,6 @@ final class TypingView: UIView {
 
     // Space-bar cursor drag, as on the system keyboard.
     private var spaceTouch: UITouch?
-    private var spaceStartX: CGFloat = 0
     private var trackX: CGFloat = 0
     private var trackRemainder: CGFloat = 0
     private var trackpadOn = false
@@ -465,7 +464,6 @@ final class TypingView: UIView {
                 tapShift()
             case .space:
                 spaceTouch = touch
-                spaceStartX = touch.location(in: self).x
                 trackpadTimer?.invalidate()
                 trackpadTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {

@@ -68,10 +68,10 @@ jobs:
           APPEX="$APP/PlugIns/ClipShelfKeyboard.appex"
           test -d "$APP"
           test -d "$APPEX"
-          test -d "$APP/PlugIns/ClipShelfControl.appex"
           # XcodeGen rewrites the entitlements files; fail loudly if the App Group was lost.
           grep -q group.com.clipshelf.app App/ClipShelf.entitlements
           grep -q group.com.clipshelf.app Keyboard/ClipShelfKeyboard.entitlements
+          grep -q increased-memory-limit Keyboard/ClipShelfKeyboard.entitlements
           rm -rf Payload ClipShelf.ipa
           mkdir Payload
           cp -R "$APP" Payload/
@@ -80,8 +80,6 @@ jobs:
           codesign --force --sign - --timestamp=none \
             --entitlements Keyboard/ClipShelfKeyboard.entitlements \
             Payload/ClipShelf.app/PlugIns/ClipShelfKeyboard.appex
-          codesign --force --sign - --timestamp=none \
-            Payload/ClipShelf.app/PlugIns/ClipShelfControl.appex
           codesign --force --sign - --timestamp=none \
             --entitlements App/ClipShelf.entitlements \
             Payload/ClipShelf.app
