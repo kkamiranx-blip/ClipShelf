@@ -13,7 +13,7 @@ final class KeyboardViewController: UIInputViewController {
     private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
     private static let toolbarHeight: CGFloat = 44
-    private static let rowPitch: CGFloat = 53
+    private static let rowPitch: CGFloat = 48
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 

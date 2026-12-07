@@ -36,6 +36,10 @@ final class TypingView: UIView {
         let view = UIView()
         let label = UILabel()
         let icon = UIImageView()
+        /// A soft top-light, so the key reads as raised rather than flat.
+        let sheen = CAGradientLayer()
+        /// The small symbol in the corner: swipe up on the key, or hold it, to type it.
+        var hint: UILabel?
         /// The full touch area, including the gaps around the drawn key.
         var cell = CGRect.zero
 
@@ -114,6 +118,9 @@ final class TypingView: UIView {
     /// Options in the order they are drawn, left to right.
     private var altOptions: [String] = []
     private var altIndex = 0
+    /// The symbol a swipe up on the held key types, and where that touch started.
+    private var altSwipe: String?
+    private var altStartY: CGFloat = 0
     private let altBar = UIView()
     private var altLabels: [UILabel] = []
 
@@ -123,24 +130,24 @@ final class TypingView: UIView {
     private static let gapX: CGFloat = 2
     private static let rowGapFraction: CGFloat = 0.13
     private static let sideMargin: CGFloat = 3
-    private static let cornerRadius: CGFloat = 7.5
+    private static let cornerRadius: CGFloat = 6.5
     /// The number row is a little shorter than the letter rows.
     static let numberRowWeight: CGFloat = 0.89
 
     private static let letterColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.19) : .white
+        traits.userInterfaceStyle == .dark ? UIColor(white: 0.30, alpha: 1) : .white
     }
     private static let specialColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.10)
-            : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 0.72)
+            ? UIColor(white: 0.19, alpha: 1)
+            : UIColor(red: 0.67, green: 0.70, blue: 0.74, alpha: 1)
     }
     private static let pressedLetterColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.36)
+            ? UIColor(white: 0.46, alpha: 1)
             : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
     }
-    private static let letterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
+    private static let letterFont = UIFont.systemFont(ofSize: 22, weight: .regular)
     private static let wordFont = UIFont.systemFont(ofSize: 16, weight: .regular)
     private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
 
@@ -267,8 +274,21 @@ final class TypingView: UIView {
                 key.view.layer.cornerRadius = Self.cornerRadius
                 key.view.layer.cornerCurve = .continuous
                 key.view.layer.shadowColor = UIColor.black.cgColor
-                key.view.layer.shadowOffset = CGSize(width: 0, height: 1)
-                key.view.layer.shadowRadius = 0
+                key.view.layer.shadowOffset = CGSize(width: 0, height: 1.3)
+                key.view.layer.shadowRadius = 0.6
+                key.sheen.colors = [UIColor(white: 1, alpha: 0.13).cgColor, UIColor(white: 1, alpha: 0).cgColor]
+                key.sheen.cornerRadius = Self.cornerRadius
+                key.sheen.cornerCurve = .continuous
+                key.sheen.masksToBounds = true
+                key.view.layer.insertSublayer(key.sheen, at: 0)
+                if case .char(let value) = key.action, let symbol = Self.alternates[value]?.first {
+                    let hint = UILabel()
+                    hint.text = symbol
+                    hint.font = .systemFont(ofSize: 9.5, weight: .medium)
+                    hint.textColor = .secondaryLabel
+                    key.view.addSubview(hint)
+                    key.hint = hint
+                }
                 key.label.textAlignment = .center
                 key.label.textColor = .label
                 if case .char = key.action {
@@ -296,8 +316,8 @@ final class TypingView: UIView {
         for row in rows {
             for key in row {
                 key.view.backgroundColor = normalColor(key)
-                // Light keys sit on a hairline shadow, as on the system keyboard.
-                key.view.layer.shadowOpacity = dark ? 0 : 0.18
+                // Every key casts a short shadow below it, which is what gives the keys depth.
+                key.view.layer.shadowOpacity = dark ? 0.6 : 0.24
                 key.icon.tintColor = key.action == .enter && returnProminent ? .white : .label
             }
         }
@@ -340,6 +360,9 @@ final class TypingView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard !rows.isEmpty, bounds.width > 0, bounds.height > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         // Five rows means the top one is digits, which is drawn a little shorter.
         let weights: [CGFloat] = rows.indices.map { $0 == 0 && rows.count == 5 ? Self.numberRowWeight : 1 }
         let unitHeight = bounds.height / weights.reduce(0, +)
@@ -371,9 +394,15 @@ final class TypingView: UIView {
                         break
                     }
                 }
+                key.view.transform = .identity
                 key.view.frame = frame
                 key.view.layer.shadowPath = UIBezierPath(
                     roundedRect: key.view.bounds, cornerRadius: Self.cornerRadius).cgPath
+                key.sheen.frame = key.view.bounds
+                if let hint = key.hint {
+                    hint.sizeToFit()
+                    hint.frame.origin = CGPoint(x: frame.width - hint.frame.width - 3.5, y: 1.5)
+                }
                 key.label.frame = key.view.bounds
                 key.icon.frame = key.view.bounds
                 if key.action == .space {
@@ -418,11 +447,14 @@ final class TypingView: UIView {
     }
 
     private func setHighlighted(_ key: Key, _ on: Bool) {
-        guard on else {
-            key.view.backgroundColor = normalColor(key)
-            return
+        key.view.backgroundColor = on
+            ? (key.isSpecial ? Self.letterColor : Self.pressedLetterColor)
+            : normalColor(key)
+        // The key dips under the finger and springs back.
+        UIView.animate(withDuration: on ? 0.05 : 0.14, delay: 0,
+                       options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+            key.view.transform = on ? CGAffineTransform(scaleX: 0.93, y: 0.93) : .identity
         }
-        key.view.backgroundColor = key.isSpecial ? Self.letterColor : Self.pressedLetterColor
     }
 
     // MARK: Feedback
@@ -486,8 +518,15 @@ final class TypingView: UIView {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        if let held = altTouch, touches.contains(held), !altBar.isHidden {
-            selectAlternate(at: held.location(in: self).x)
+        if let held = altTouch, touches.contains(held) {
+            if !altBar.isHidden {
+                selectAlternate(at: held.location(in: self).x)
+            } else if let symbol = altSwipe, altStartY - held.location(in: self).y > 13 {
+                // Swipe up: the letter just typed becomes the symbol in the key's corner.
+                cancelAlternates()
+                delegate?.typingReplaceLast(with: symbol)
+                if hapticsOn { tick.selectionChanged() }
+            }
         }
         guard let space = spaceTouch, touches.contains(space) else { return }
         // The cursor drag starts only after a hold. A thumb that slides during a quick
@@ -572,6 +611,8 @@ final class TypingView: UIView {
         let options = upper ? base.map { $0.uppercased() } : base
         altTouch = touch
         altKey = key
+        altSwipe = options.first
+        altStartY = touch.location(in: self).y
         altTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self, let held = self.altTouch, self.active[held] === key else { return }
@@ -635,6 +676,7 @@ final class TypingView: UIView {
         altTimer = nil
         altTouch = nil
         altKey = nil
+        altSwipe = nil
         altBar.isHidden = true
     }
 
@@ -651,6 +693,7 @@ final class TypingView: UIView {
             for key in row {
                 key.label.alpha = 0
                 key.icon.alpha = 0
+                key.hint?.alpha = 0
                 key.view.backgroundColor = Self.specialColor
             }
         }
@@ -666,6 +709,7 @@ final class TypingView: UIView {
             for key in row {
                 key.label.alpha = 1
                 key.icon.alpha = 1
+                key.hint?.alpha = 1
                 key.view.backgroundColor = normalColor(key)
             }
         }
