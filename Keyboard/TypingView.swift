@@ -90,29 +90,29 @@ final class TypingView: UIView {
     // MARK: Look
 
     /// Measured from the iOS 26 keyboard: about 5.5 pt between keys and 11 pt between rows.
-    private static let gapX: CGFloat = 2.75
-    private static let rowGapFraction: CGFloat = 0.2
+    private static let gapX: CGFloat = 3.25
+    private static let rowGapFraction: CGFloat = 0.22
     private static let sideMargin: CGFloat = 3
-    private static let cornerRadius: CGFloat = 8.5
+    private static let cornerRadius: CGFloat = 7.5
     /// The number row is a little shorter than the letter rows.
     static let numberRowWeight: CGFloat = 0.89
 
     private static let letterColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.27) : .white
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.19) : .white
     }
     private static let specialColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.17)
+            ? UIColor(white: 1, alpha: 0.10)
             : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 0.72)
     }
     private static let pressedLetterColor = UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(white: 1, alpha: 0.45)
+            ? UIColor(white: 1, alpha: 0.36)
             : UIColor(red: 0.69, green: 0.71, blue: 0.75, alpha: 1)
     }
-    private static let letterFont = UIFont.systemFont(ofSize: 23, weight: .regular)
-    private static let wordFont = UIFont.systemFont(ofSize: 16, weight: .regular)
-    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+    private static let letterFont = UIFont.systemFont(ofSize: 21.5, weight: .regular)
+    private static let wordFont = UIFont.systemFont(ofSize: 15, weight: .regular)
+    private static let iconConfig = UIImage.SymbolConfiguration(pointSize: 16.5, weight: .regular)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -397,6 +397,16 @@ final class TypingView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
+            // Space types when the thumb lifts. If the next key lands first, type the
+            // space now so fast typing never swaps or drops it.
+            if let held = spaceTouch, !trackpadOn, held !== touch, let spaceKey = active[held] {
+                spaceTouch = nil
+                trackpadTimer?.invalidate()
+                trackpadTimer = nil
+                active[held] = nil
+                setHighlighted(spaceKey, false)
+                perform(.space)
+            }
             guard !trackpadOn, let key = key(at: touch.location(in: self)) else { continue }
             active[touch] = key
             setHighlighted(key, true)
@@ -412,8 +422,8 @@ final class TypingView: UIView {
                 trackpadTimer?.invalidate()
                 trackpadTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {
-                        guard let self = self, self.spaceTouch != nil else { return }
-                        self.beginTrackpad(at: self.spaceStartX)
+                        guard let self = self, let held = self.spaceTouch else { return }
+                        self.beginTrackpad(at: held.location(in: self).x)
                     }
                 }
             case .enter:
@@ -429,10 +439,9 @@ final class TypingView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let space = spaceTouch, touches.contains(space) else { return }
         let x = space.location(in: self).x
-        if !trackpadOn {
-            if abs(x - spaceStartX) > 12 { beginTrackpad(at: x) }
-            return
-        }
+        // The cursor drag starts only after a hold. A thumb that slides during a quick
+        // tap must still type a space.
+        guard trackpadOn else { return }
         trackRemainder += x - trackX
         trackX = x
         let step: CGFloat = 9
@@ -446,7 +455,7 @@ final class TypingView: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             guard let key = active[touch] else { continue }
-            let inside = key.cell.insetBy(dx: -12, dy: -12).contains(touch.location(in: self))
+            let inside = key.cell.insetBy(dx: -22, dy: -22).contains(touch.location(in: self))
             finish(touch, key: key, fire: inside)
         }
     }
@@ -474,7 +483,7 @@ final class TypingView: UIView {
             if trackpadOn {
                 endTrackpad()
                 delegate?.typingCursorMoveEnded()
-            } else if fire {
+            } else if fire || key.cell.insetBy(dx: -40, dy: -40).contains(touch.location(in: self)) {
                 perform(.space)
             }
         default:

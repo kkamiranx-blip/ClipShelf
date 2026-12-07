@@ -12,8 +12,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
-    private static let toolbarHeight: CGFloat = 50
-    private static let rowPitch: CGFloat = 54
+    private static let toolbarHeight: CGFloat = 44
+    private static let rowPitch: CGFloat = 50
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -78,6 +78,19 @@ final class KeyboardViewController: UIInputViewController {
         get { defaults.object(forKey: "haptics") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "haptics") }
     }
+    private var emojiBarOn: Bool {
+        get { defaults.bool(forKey: "emojiBar") }
+        set { defaults.set(newValue, forKey: "emojiBar") }
+    }
+    private var recentEmoji: [String] {
+        get { defaults.stringArray(forKey: "recentEmoji") ?? [] }
+        set { defaults.set(newValue, forKey: "recentEmoji") }
+    }
+    private static let starterEmoji = [
+        "😂", "❤️", "👍", "🙏", "😭", "🔥", "😊", "😍", "🤣", "😅", "👏", "💯", "🎉", "😎", "🤔", "😉",
+        "😘", "🥰", "😁", "😢", "😡", "🙌", "👌", "✅", "💪", "🤝", "👀", "✨", "🥲", "😴", "🤦", "🤷",
+        "💔", "😬", "🙄", "😇", "🤩", "😱", "👋", "☕️",
+    ]
 
     // MARK: Views
 
@@ -88,6 +101,12 @@ final class KeyboardViewController: UIInputViewController {
     private let suggestionButtons = (0..<3).map { _ in UIButton(type: .system) }
     private let suggestionDividers = (0..<2).map { _ in UIView() }
     private let pasteButton = UIButton(type: .system)
+    private let emojiButton = UIButton(type: .system)
+    private let suggestionRow = UIStackView()
+    private let emojiScroll = UIScrollView()
+    private let emojiStack = UIStackView()
+    /// Darkens the system backdrop. It fades out at the top and bottom so no edge shows.
+    private let shade = CAGradientLayer()
     private let clipsButton = UIButton(type: .system)
     private let typingView = TypingView()
 
@@ -125,7 +144,13 @@ final class KeyboardViewController: UIInputViewController {
     private var deleteDelayTimer: Timer?
     private var deleteRepeatTimer: Timer?
     private var deleteRepeats = 0
-    private var suggestionWork: DispatchWorkItem?
+    /// Dictionary lookups run here, so a slow lookup never holds up a key press.
+    private let suggestQueue = DispatchQueue(label: "app.clipshelf.keyboard.suggest", qos: .userInitiated)
+    private var suggestGeneration = 0
+    /// The correction already worked out for the word being typed, so space doesn't wait on the dictionary.
+    private var cachedFix: (word: String, fix: String?)?
+    /// Used on `suggestQueue` only.
+    private lazy var backgroundChecker = UITextChecker()
 
     private enum Suggestion {
         /// Keep the word exactly as typed.
@@ -177,6 +202,8 @@ final class KeyboardViewController: UIInputViewController {
         applyMode(animated: false)
         typingView.resetPage()
         applySettings()
+        applyEmojiMode(rebuild: true)
+        updateShade()
         currentWord = ""
         typedTail = ""
         lastOwnEdit = 0
@@ -206,7 +233,25 @@ final class KeyboardViewController: UIInputViewController {
         }
         // The host app has the field ready by now, so shift and suggestions are right from the first key.
         readField()
-        _ = checkerLanguage   // load the dictionary before the first word
+        // Load the dictionary before the first word, off the main thread.
+        let language = checkerLanguage
+        suggestQueue.async { [weak self] in
+            guard let self = self else { return }
+            _ = self.backgroundChecker.rangeOfMisspelledWord(
+                in: "teh", range: NSRange(location: 0, length: 3), startingAt: 0, wrap: false, language: language)
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shade.frame = view.bounds
+        CATransaction.commit()
+    }
+
+    private func updateShade() {
+        shade.opacity = traitCollection.userInterfaceStyle == .dark ? 0.42 : 0.07
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -225,6 +270,7 @@ final class KeyboardViewController: UIInputViewController {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         updateHeight()
+        updateShade()
     }
 
     private func updateHeight() {
@@ -386,7 +432,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         config.baseForegroundColor = .label
         config.cornerStyle = .capsule
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
         return config
     }
 
@@ -398,13 +444,18 @@ final class KeyboardViewController: UIInputViewController {
         button.accessibilityLabel = label
         button.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            button.widthAnchor.constraint(equalToConstant: 36),
-            button.heightAnchor.constraint(equalToConstant: 36),
+            button.widthAnchor.constraint(equalToConstant: 32),
+            button.heightAnchor.constraint(equalToConstant: 32),
         ])
     }
 
     private func buildInterface() {
         let root = view!
+        let black = UIColor.black.cgColor
+        shade.colors = [UIColor.clear.cgColor, black, black, UIColor.clear.cgColor]
+        shade.locations = [0, 0.07, 0.9, 1]
+        root.layer.insertSublayer(shade, at: 0)
+        updateShade()
         for page in [typingPage, clipsPage] {
             page.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(page)
@@ -426,30 +477,17 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func buildTypingPage() {
-        // Toolbar: menu · suggestions · Paste · clipboard.
+        // Menu and emoji on the left, Paste and clipboard on the right. These four are
+        // pinned in place; only the strip between them changes.
         styleCircle(menuButton, symbol: "ellipsis", label: "Menu")
         menuButton.showsMenuAsPrimaryAction = true
-
+        styleCircle(emojiButton, symbol: "face.smiling", label: "Emoji bar")
+        emojiButton.addTarget(self, action: #selector(toggleEmojiBar), for: .touchUpInside)
+        styleCircle(pasteButton, symbol: "doc.on.clipboard", label: "Paste")
+        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
         styleCircle(clipsButton, symbol: "list.clipboard", label: "Clipboard")
         clipsButton.addTarget(self, action: #selector(openClipboard), for: .touchUpInside)
 
-        var paste = glassConfiguration()
-        paste.title = "Paste"
-        paste.image = UIImage(systemName: "doc.on.clipboard")
-        paste.imagePadding = 5
-        paste.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 14)
-        paste.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = .systemFont(ofSize: 16, weight: .regular)
-            return attributes
-        }
-        pasteButton.configuration = paste
-        pasteButton.translatesAutoresizingMaskIntoConstraints = false
-        pasteButton.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        pasteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        pasteButton.addTarget(self, action: #selector(pasteTapped), for: .touchUpInside)
-
-        let suggestionRow = UIStackView(arrangedSubviews: suggestionButtons)
         suggestionRow.axis = .horizontal
         suggestionRow.distribution = .fillEqually
         for (i, button) in suggestionButtons.enumerated() {
@@ -457,10 +495,11 @@ final class KeyboardViewController: UIInputViewController {
             config.baseForegroundColor = .label
             config.cornerStyle = .capsule
             config.titleLineBreakMode = .byTruncatingTail
-            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
             button.configuration = config
             button.tag = i
             button.addTarget(self, action: #selector(suggestionTapped(_:)), for: .touchUpInside)
+            suggestionRow.addArrangedSubview(button)
         }
         for (i, divider) in suggestionDividers.enumerated() {
             divider.backgroundColor = .separator
@@ -468,20 +507,47 @@ final class KeyboardViewController: UIInputViewController {
             suggestionRow.addSubview(divider)
             NSLayoutConstraint.activate([
                 divider.widthAnchor.constraint(equalToConstant: 0.5),
-                divider.heightAnchor.constraint(equalToConstant: 22),
+                divider.heightAnchor.constraint(equalToConstant: 15),
                 divider.centerYAnchor.constraint(equalTo: suggestionRow.centerYAnchor),
                 divider.centerXAnchor.constraint(equalTo: suggestionButtons[i].trailingAnchor),
             ])
         }
 
-        let toolbar = UIStackView(arrangedSubviews: [menuButton, suggestionRow, pasteButton, clipsButton])
-        toolbar.axis = .horizontal
-        toolbar.alignment = .center
-        toolbar.spacing = 6
-        toolbar.isLayoutMarginsRelativeArrangement = true
-        toolbar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        emojiScroll.showsHorizontalScrollIndicator = false
+        emojiStack.axis = .horizontal
+        emojiStack.spacing = 1
+        emojiStack.translatesAutoresizingMaskIntoConstraints = false
+        emojiScroll.addSubview(emojiStack)
+        NSLayoutConstraint.activate([
+            emojiStack.leadingAnchor.constraint(equalTo: emojiScroll.contentLayoutGuide.leadingAnchor),
+            emojiStack.trailingAnchor.constraint(equalTo: emojiScroll.contentLayoutGuide.trailingAnchor),
+            emojiStack.topAnchor.constraint(equalTo: emojiScroll.contentLayoutGuide.topAnchor),
+            emojiStack.bottomAnchor.constraint(equalTo: emojiScroll.contentLayoutGuide.bottomAnchor),
+            emojiStack.heightAnchor.constraint(equalTo: emojiScroll.frameLayoutGuide.heightAnchor),
+        ])
+
+        let toolbar = UIView()
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         typingPage.addSubview(toolbar)
+        let middle = UIView()
+        middle.translatesAutoresizingMaskIntoConstraints = false
+        middle.clipsToBounds = true
+        for strip in [suggestionRow, emojiScroll] {
+            strip.translatesAutoresizingMaskIntoConstraints = false
+            middle.addSubview(strip)
+            NSLayoutConstraint.activate([
+                strip.topAnchor.constraint(equalTo: middle.topAnchor),
+                strip.bottomAnchor.constraint(equalTo: middle.bottomAnchor),
+                strip.leadingAnchor.constraint(equalTo: middle.leadingAnchor),
+                strip.trailingAnchor.constraint(equalTo: middle.trailingAnchor),
+            ])
+        }
+        for item in [menuButton, emojiButton, middle, pasteButton, clipsButton] {
+            toolbar.addSubview(item)
+        }
+        for button in [menuButton, emojiButton, pasteButton, clipsButton] {
+            button.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor).isActive = true
+        }
 
         typingView.delegate = self
         typingView.globeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
@@ -495,12 +561,65 @@ final class KeyboardViewController: UIInputViewController {
             toolbar.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
             toolbarHeight,
+            menuButton.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor, constant: 8),
+            emojiButton.leadingAnchor.constraint(equalTo: menuButton.trailingAnchor, constant: 6),
+            clipsButton.trailingAnchor.constraint(equalTo: toolbar.trailingAnchor, constant: -8),
+            pasteButton.trailingAnchor.constraint(equalTo: clipsButton.leadingAnchor, constant: -6),
+            middle.leadingAnchor.constraint(equalTo: emojiButton.trailingAnchor, constant: 6),
+            middle.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
+            middle.topAnchor.constraint(equalTo: toolbar.topAnchor),
+            middle.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor),
             typingView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             typingView.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
             typingView.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
             typingView.bottomAnchor.constraint(equalTo: typingPage.bottomAnchor),
         ])
         renderSuggestions()
+        applyEmojiMode(rebuild: true)
+    }
+
+    // MARK: Emoji bar
+
+    @objc private func toggleEmojiBar() {
+        emojiBarOn.toggle()
+        applyEmojiMode(rebuild: true)
+    }
+
+    /// Shows either the emoji strip or the word suggestions between the fixed buttons.
+    private func applyEmojiMode(rebuild: Bool) {
+        let on = emojiBarOn
+        if on && (rebuild || emojiStack.arrangedSubviews.isEmpty) { buildEmojiBar() }
+        suggestionRow.isHidden = on
+        emojiScroll.isHidden = !on
+        var config = emojiButton.configuration
+        config?.image = UIImage(systemName: on ? "textformat.abc" : "face.smiling")
+        emojiButton.configuration = config
+        emojiButton.accessibilityLabel = on ? "Word suggestions" : "Emoji bar"
+    }
+
+    /// Recently used emoji first, then a starter set.
+    private func buildEmojiBar() {
+        emojiStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        var seen = Set<String>()
+        for emoji in recentEmoji + Self.starterEmoji where seen.insert(emoji).inserted {
+            let button = UIButton(type: .custom)
+            button.setTitle(emoji, for: .normal)
+            button.titleLabel?.font = .systemFont(ofSize: 24)
+            button.widthAnchor.constraint(equalToConstant: 38).isActive = true
+            button.addTarget(self, action: #selector(emojiTapped(_:)), for: .touchUpInside)
+            emojiStack.addArrangedSubview(button)
+        }
+        emojiScroll.contentOffset = .zero
+    }
+
+    @objc private func emojiTapped(_ sender: UIButton) {
+        guard let emoji = sender.title(for: .normal) else { return }
+        if hapticsOn { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6) }
+        insertPlain(emoji)
+        // The strip keeps its order while it is open; the new order shows next time.
+        var recent = recentEmoji.filter { $0 != emoji }
+        recent.insert(emoji, at: 0)
+        recentEmoji = Array(recent.prefix(16))
     }
 
     private func buildClipsPage() {
@@ -745,21 +864,50 @@ final class KeyboardViewController: UIInputViewController {
     /// The replacement space should make for `word`, if any.
     private func correction(for word: String) -> String? {
         guard autocorrectOn, fieldAllowsCorrection, !word.isEmpty else { return nil }
+        if let cached = cachedFix, cached.word == word { return cached.fix }
+        // Typed faster than the background lookup: work it out now.
+        return Self.fix(for: word, checker: checker, language: checkerLanguage, replacements: replacements)
+    }
+
+    private static func fix(for word: String, checker: UITextChecker, language: String,
+                            replacements: [String: String]) -> String? {
         let lower = word.lowercased()
         if let replacement = replacements[lower], replacement != word { return replacement }
-        if let fix = Self.quickFixes[lower] { return word == lower ? fix : nil }
+        if let fix = quickFixes[lower] { return word == lower ? fix : nil }
         // Leave names, acronyms and anything with digits alone.
         guard word.count >= 3, word.allSatisfy({ $0.isLetter }),
               word.dropFirst().allSatisfy({ $0.isLowercase }) else { return nil }
         let range = NSRange(location: 0, length: (word as NSString).length)
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
-                                                 wrap: false, language: checkerLanguage)
+                                                 wrap: false, language: language)
         guard miss.location != NSNotFound,
-              let best = checker.guesses(forWordRange: range, in: word, language: checkerLanguage)?.first,
+              let best = checker.guesses(forWordRange: range, in: word, language: language)?.first,
               !best.contains(" ") else { return nil }
         // Only small slips: one letter off, or two in a long word.
-        guard Self.editDistance(lower, best.lowercased()) <= (word.count >= 7 ? 2 : 1) else { return nil }
-        return Self.matchCase(best, like: word)
+        guard editDistance(lower, best.lowercased()) <= (word.count >= 7 ? 2 : 1) else { return nil }
+        return matchCase(best, like: word)
+    }
+
+    /// Other words to offer for `word`: spelling guesses first, then completions.
+    private static func candidates(for word: String, excluding fix: String?, checker: UITextChecker,
+                                   language: String) -> [String] {
+        guard word.allSatisfy({ $0.isLetter || $0 == "'" }) else { return [] }
+        var seen: Set<String> = [word.lowercased()]
+        if let fix = fix { seen.insert(fix.lowercased()) }
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
+                                                 wrap: false, language: language)
+        let guesses = miss.location == NSNotFound ? [] :
+            (checker.guesses(forWordRange: range, in: word, language: language) ?? [])
+        let completions = checker.completions(forPartialWordRange: range, in: word, language: language) ?? []
+        var out: [String] = []
+        for candidate in guesses + completions where out.count < 2 {
+            let lower = candidate.lowercased()
+            guard !seen.contains(lower), !candidate.contains(" ") else { continue }
+            seen.insert(lower)
+            out.append(matchCase(candidate, like: word))
+        }
+        return out
     }
 
     private static func matchCase(_ word: String, like typed: String) -> String {
@@ -788,17 +936,36 @@ final class KeyboardViewController: UIInputViewController {
         return d[x.count][y.count]
     }
 
-    /// Suggestions are worked out a moment after typing pauses, so fast typing never waits on them.
+    /// Works out suggestions for the word being typed. The dictionary runs on a
+    /// background queue, so key presses never wait for it.
     private func scheduleSuggestions() {
-        suggestionWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.updateSuggestions() }
-        suggestionWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+        suggestGeneration += 1
+        let generation = suggestGeneration
+        let word = currentWord
+        guard !word.isEmpty else {
+            cachedFix = nil
+            showSuggestions(word: "", fix: nil, others: [])
+            return
+        }
+        let allowFix = autocorrectOn && fieldAllowsCorrection
+        let language = checkerLanguage
+        let replacements = self.replacements
+        suggestQueue.async { [weak self] in
+            guard let self = self else { return }
+            let checker = self.backgroundChecker
+            let fix = allowFix
+                ? Self.fix(for: word, checker: checker, language: language, replacements: replacements) : nil
+            let others = Self.candidates(for: word, excluding: fix, checker: checker, language: language)
+            DispatchQueue.main.async {
+                guard generation == self.suggestGeneration else { return }   // the word has moved on
+                self.cachedFix = (word, fix)
+                self.showSuggestions(word: word, fix: fix, others: others)
+            }
+        }
     }
 
-    private func updateSuggestions() {
+    private func showSuggestions(word: String, fix: String?, others: [String]) {
         var next: [Suggestion] = []
-        let word = currentWord
         if word.isEmpty {
             // Nothing being typed: offer the two most recent clips.
             for (i, entry) in snapshot.entries.enumerated() where !entry.pinned && next.count < 2 {
@@ -808,26 +975,8 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else {
             next.append(.keep(word))
-            var seen: Set<String> = [word.lowercased()]
-            if let fix = correction(for: word) {
-                next.append(.word(fix, autocorrect: true))
-                seen.insert(fix.lowercased())
-            }
-            if word.allSatisfy({ $0.isLetter || $0 == "'" }) {
-                let range = NSRange(location: 0, length: (word as NSString).length)
-                let completions = checker.completions(forPartialWordRange: range, in: word,
-                                                      language: checkerLanguage) ?? []
-                let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0,
-                                                         wrap: false, language: checkerLanguage)
-                let guesses = miss.location == NSNotFound ? [] :
-                    (checker.guesses(forWordRange: range, in: word, language: checkerLanguage) ?? [])
-                for candidate in guesses + completions where next.count < 3 {
-                    let lower = candidate.lowercased()
-                    guard !seen.contains(lower), !candidate.contains(" ") else { continue }
-                    seen.insert(lower)
-                    next.append(.word(Self.matchCase(candidate, like: word), autocorrect: false))
-                }
-            }
+            if let fix = fix { next.append(.word(fix, autocorrect: true)) }
+            for other in others where next.count < 3 { next.append(.word(other, autocorrect: false)) }
         }
         suggestions = next
         renderSuggestions()
@@ -854,11 +1003,11 @@ final class KeyboardViewController: UIInputViewController {
                     let flat = snapshot.views.indices.contains(index)
                         ? snapshot.views[index].text.replacingOccurrences(of: "\n", with: " ")
                         : ""
-                    title = flat.count > 22 ? String(flat.prefix(22)) + "…" : flat
+                    title = flat.count > 18 ? String(flat.prefix(18)) + "…" : flat
                 }
             }
             var attributes = AttributeContainer()
-            attributes.font = UIFont.systemFont(ofSize: 16, weight: highlighted ? .semibold : .regular)
+            attributes.font = UIFont.systemFont(ofSize: 15, weight: highlighted ? .semibold : .regular)
             config.attributedTitle = AttributedString(title, attributes: attributes)
             config.background.backgroundColor = highlighted ? UIColor.label.withAlphaComponent(0.1) : .clear
             button.configuration = config
