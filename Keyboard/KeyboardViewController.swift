@@ -13,7 +13,7 @@ final class KeyboardViewController: UIInputViewController {
     private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
     private static let toolbarHeight: CGFloat = 44
-    private static let rowPitch: CGFloat = 50
+    private static let rowPitch: CGFloat = 53
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -1208,6 +1208,37 @@ extension KeyboardViewController: TypingViewDelegate {
     func typingMoveCursor(by offset: Int) {
         lastOwnEdit = CACurrentMediaTime()
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+    }
+
+    func typingMoveCursor(byWords count: Int) {
+        let proxy = textDocumentProxy
+        var offset = 0
+        if count < 0 {
+            let before = Array(proxy.documentContextBeforeInput ?? "")
+            var i = before.count
+            for _ in 0..<(-count) {
+                while i > 0, !Self.isWordCharacter(before[i - 1]) { i -= 1 }
+                while i > 0, Self.isWordCharacter(before[i - 1]) { i -= 1 }
+            }
+            offset = -String(before[i...]).utf16.count
+        } else {
+            let after = Array(proxy.documentContextAfterInput ?? "")
+            var i = 0
+            for _ in 0..<count {
+                while i < after.count, !Self.isWordCharacter(after[i]) { i += 1 }
+                while i < after.count, Self.isWordCharacter(after[i]) { i += 1 }
+            }
+            offset = String(after[..<i]).utf16.count
+        }
+        // At the edge of what the app reports, step one character so the drag can carry on.
+        if offset == 0 { offset = count < 0 ? -1 : 1 }
+        lastOwnEdit = CACurrentMediaTime()
+        proxy.adjustTextPosition(byCharacterOffset: offset)
+    }
+
+    func typingReplaceLast(with text: String) {
+        deleteOnce()
+        typingInsert(text)
     }
 
     func typingCursorMoveEnded() {

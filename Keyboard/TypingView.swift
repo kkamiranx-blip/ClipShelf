@@ -10,6 +10,10 @@ protocol TypingViewDelegate: AnyObject {
     func typingReturn()
     /// Space-bar drag: move the cursor by this many characters.
     func typingMoveCursor(by offset: Int)
+    /// A fast space-bar drag: jump this many words.
+    func typingMoveCursor(byWords count: Int)
+    /// Swap the character just typed for the one picked from a key's hold menu.
+    func typingReplaceLast(with text: String)
     func typingCursorMoveEnded()
 }
 
@@ -86,6 +90,33 @@ final class TypingView: UIView {
     private var trackRemainder: CGFloat = 0
     private var trackpadOn = false
     private var trackpadTimer: Timer?
+    private var trackTime: TimeInterval = 0
+    private var wordRemainder: CGFloat = 0
+    private let tick = UISelectionFeedbackGenerator()
+
+    // Hold a key for its extra characters: a symbol first, then accents.
+    private static let alternates: [String: [String]] = [
+        "q": ["%"], "w": ["\\"], "e": ["|", "è", "é", "ê", "ë", "ē", "ę"], "r": ["="], "t": ["["],
+        "y": ["]", "ÿ"], "u": ["<", "û", "ü", "ù", "ú", "ū"], "i": [">", "î", "ï", "í", "ī", "ì"],
+        "o": ["{", "ô", "ö", "ò", "ó", "œ", "ø", "õ"], "p": ["}"],
+        "a": ["@", "à", "á", "â", "ä", "æ", "ã", "å"], "s": ["#", "ß", "ś", "š"], "d": ["$"], "f": ["_"],
+        "g": ["&"], "h": ["-"], "j": ["+"], "k": ["("], "l": [")", "ł"],
+        "z": ["*", "ž", "ź", "ż"], "x": ["\""], "c": ["'", "ç", "ć", "č"], "v": [":"], "b": [";"],
+        "n": ["!", "ñ", "ń"], "m": ["?"],
+        "1": ["!", "¹", "½"], "2": ["@", "²"], "3": ["#", "³"], "4": ["$", "€", "£"], "5": ["%", "‰"],
+        "6": ["^"], "7": ["&"], "8": ["*"], "9": ["("], "0": [")", "°"],
+        "-": ["–", "—", "•"], "$": ["€", "£", "¥", "₩"], "\"": ["“", "”", "„"], "'": ["‘", "’"],
+        "?": ["¿"], "!": ["¡"], ".": ["…"], "&": ["§"],
+    ]
+    private static let altCell: CGFloat = 38
+    private var altTouch: UITouch?
+    private var altKey: Key?
+    private var altTimer: Timer?
+    /// Options in the order they are drawn, left to right.
+    private var altOptions: [String] = []
+    private var altIndex = 0
+    private let altBar = UIView()
+    private var altLabels: [UILabel] = []
 
     // MARK: Look
 
@@ -128,6 +159,20 @@ final class TypingView: UIView {
         globeButton.accessibilityLabel = "Next keyboard"
         globeButton.isHidden = true
         addSubview(globeButton)
+
+        altBar.isHidden = true
+        altBar.isUserInteractionEnabled = false
+        altBar.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark ? UIColor(white: 0.30, alpha: 1) : .white
+        }
+        altBar.layer.cornerRadius = 10
+        altBar.layer.cornerCurve = .continuous
+        altBar.layer.shadowColor = UIColor.black.cgColor
+        altBar.layer.shadowOpacity = 0.3
+        altBar.layer.shadowRadius = 6
+        altBar.layer.shadowOffset = CGSize(width: 0, height: 2)
+        altBar.layer.zPosition = 20
+        addSubview(altBar)
 
         spaceTag.text = languageTag
         spaceTag.font = .systemFont(ofSize: 10, weight: .medium)
@@ -211,6 +256,7 @@ final class TypingView: UIView {
 
     private func rebuild() {
         // Keys are about to be replaced, so let go of any finger still holding one.
+        cancelAlternates()
         for (touch, key) in Array(active) { finish(touch, key: key, fire: false) }
         endTrackpad()
         spaceTag.removeFromSuperview()
@@ -396,6 +442,7 @@ final class TypingView: UIView {
     // MARK: Touches
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelAlternates()   // a new finger closes an open hold menu without picking from it
         for touch in touches {
             // Space types when the thumb lifts. If the next key lands first, type the
             // space now so fast typing never swaps or drops it.
@@ -420,7 +467,7 @@ final class TypingView: UIView {
                 spaceTouch = touch
                 spaceStartX = touch.location(in: self).x
                 trackpadTimer?.invalidate()
-                trackpadTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
+                trackpadTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
                     MainActor.assumeIsolated {
                         guard let self = self, let held = self.spaceTouch else { return }
                         self.beginTrackpad(at: held.location(in: self).x)
@@ -430,25 +477,49 @@ final class TypingView: UIView {
                 break   // fires when the finger lifts, so a brush past it does nothing
             default:
                 // Letters go in the moment the finger lands, so a press is never lost or late.
+                let upper = page == .letters && shifted
                 perform(key.action)
+                if case .char(let value) = key.action {
+                    armAlternates(for: key, value: value, upper: upper, touch: touch)
+                }
             }
         }
         haptic.prepare()
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let held = altTouch, touches.contains(held), !altBar.isHidden {
+            selectAlternate(at: held.location(in: self).x)
+        }
         guard let space = spaceTouch, touches.contains(space) else { return }
-        let x = space.location(in: self).x
         // The cursor drag starts only after a hold. A thumb that slides during a quick
         // tap must still type a space.
         guard trackpadOn else { return }
-        trackRemainder += x - trackX
+        let x = space.location(in: self).x
+        let dx = x - trackX
+        let speed = abs(dx) / CGFloat(max(space.timestamp - trackTime, 0.001))
         trackX = x
-        let step: CGFloat = 9
-        let moves = Int(trackRemainder / step)
-        if moves != 0 {
-            trackRemainder -= CGFloat(moves) * step
-            delegate?.typingMoveCursor(by: moves)
+        trackTime = space.timestamp
+        if speed > 850 {
+            // A fast sweep jumps a word at a time.
+            trackRemainder = 0
+            wordRemainder += dx
+            let words = Int(wordRemainder / 26)
+            if words != 0 {
+                wordRemainder -= CGFloat(words) * 26
+                delegate?.typingMoveCursor(byWords: words)
+                if hapticsOn { tick.selectionChanged() }
+            }
+        } else {
+            // A slow drag steps one character at a time, with a tick for each.
+            wordRemainder = 0
+            trackRemainder += dx
+            let moves = Int(trackRemainder / 8)
+            if moves != 0 {
+                trackRemainder -= CGFloat(moves) * 8
+                delegate?.typingMoveCursor(by: moves)
+                if hapticsOn { tick.selectionChanged() }
+            }
         }
     }
 
@@ -461,6 +532,7 @@ final class TypingView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        cancelAlternates()
         for touch in touches {
             guard let key = active[touch] else { continue }
             finish(touch, key: key, fire: false)
@@ -487,15 +559,94 @@ final class TypingView: UIView {
                 perform(.space)
             }
         default:
-            break
+            guard touch === altTouch else { break }
+            if !altBar.isHidden, altOptions.indices.contains(altIndex) {
+                delegate?.typingReplaceLast(with: altOptions[altIndex])
+            }
+            cancelAlternates()
         }
+    }
+
+    // MARK: Hold menu
+
+    private func armAlternates(for key: Key, value: String, upper: Bool, touch: UITouch) {
+        guard let base = Self.alternates[value] else { return }
+        let options = upper ? base.map { $0.uppercased() } : base
+        altTouch = touch
+        altKey = key
+        altTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self = self, let held = self.altTouch, self.active[held] === key else { return }
+                self.showAlternates(options, above: key, fingerX: held.location(in: self).x)
+            }
+        }
+    }
+
+    private func showAlternates(_ options: [String], above key: Key, fingerX: CGFloat) {
+        let cell = Self.altCell
+        let width = CGFloat(options.count) * cell + 8
+        let height: CGFloat = 46
+        let frame = key.view.frame
+        // The first option sits right above the key, so lifting without sliding picks it.
+        var minX = frame.midX - cell / 2 - 4
+        var ordered = options
+        if minX + width > bounds.width - 2 {
+            let leftward = frame.midX + cell / 2 + 4 - width
+            if leftward >= 2 {
+                minX = leftward
+                ordered = options.reversed()
+            } else {
+                minX = max(2, bounds.width - 2 - width)
+            }
+        }
+        altOptions = ordered
+        altBar.frame = CGRect(x: minX, y: frame.minY - height - 4, width: width, height: height)
+        altLabels.forEach { $0.removeFromSuperview() }
+        altLabels = ordered.enumerated().map { i, text in
+            let label = UILabel(frame: CGRect(x: 4 + CGFloat(i) * cell, y: 4, width: cell, height: height - 8))
+            label.text = text
+            label.textAlignment = .center
+            label.font = .systemFont(ofSize: 22)
+            label.layer.cornerRadius = 7
+            label.layer.cornerCurve = .continuous
+            label.layer.masksToBounds = true
+            altBar.addSubview(label)
+            return label
+        }
+        altBar.isHidden = false
+        altIndex = -1
+        selectAlternate(at: fingerX)
+        if hapticsOn { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    }
+
+    private func selectAlternate(at x: CGFloat) {
+        guard !altOptions.isEmpty else { return }
+        let raw = Int(floor((x - altBar.frame.minX - 4) / Self.altCell))
+        let index = min(max(raw, 0), altOptions.count - 1)
+        guard index != altIndex else { return }
+        if altIndex >= 0 && hapticsOn { tick.selectionChanged() }
+        altIndex = index
+        for (i, label) in altLabels.enumerated() {
+            label.backgroundColor = i == index ? .systemBlue : .clear
+            label.textColor = i == index ? .white : .label
+        }
+    }
+
+    private func cancelAlternates() {
+        altTimer?.invalidate()
+        altTimer = nil
+        altTouch = nil
+        altKey = nil
+        altBar.isHidden = true
     }
 
     private func beginTrackpad(at x: CGFloat) {
         guard !trackpadOn else { return }
         trackpadOn = true
         trackX = x
+        trackTime = CACurrentMediaTime()
         trackRemainder = 0
+        wordRemainder = 0
         if hapticsOn { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         // Like the system keyboard, the key faces go blank while the space bar moves the cursor.
         for row in rows {
