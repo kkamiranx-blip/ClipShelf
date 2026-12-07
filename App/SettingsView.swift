@@ -40,7 +40,7 @@ struct SettingsView: View {
                     Text("Fixed emoji")
                 } footer: {
                     if model.location.isShared {
-                        Text("These always come first in the keyboard's emoji bar, in this order. In the keyboard you can also touch and hold any emoji to pin or unpin it.")
+                        Text("The keyboard's emoji bar shows exactly these, in this order. To see recently used emoji after them, turn on Recent Emoji in the keyboard's ⋯ menu under Keyboard. In the keyboard you can also touch and hold any emoji to pin or unpin it.")
                     } else {
                         Text("The app and keyboard are not sharing storage on this install, so set fixed emoji in the keyboard instead: touch and hold any emoji in the emoji bar and choose Pin.")
                     }

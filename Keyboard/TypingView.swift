@@ -122,7 +122,9 @@ final class TypingView: UIView {
     private var altIndex = 0
     /// The symbol a swipe up on the held key types, and where that touch started.
     private var altSwipe: String?
-    private var altStartY: CGFloat = 0
+    private var altStart = CGPoint.zero
+    /// How far up a finger must travel before a swipe types the corner symbol.
+    private static let swipeDistance: CGFloat = 26
     private let altBar = UIView()
     private var altLabels: [UILabel] = []
 
@@ -282,8 +284,8 @@ final class TypingView: UIView {
                 if showsHints, case .char(let value) = key.action, let symbol = Self.alternates[value]?.first {
                     let hint = UILabel()
                     hint.text = symbol
-                    hint.font = .systemFont(ofSize: 11.5, weight: .medium)
-                    hint.textColor = UIColor.label.withAlphaComponent(0.78)
+                    hint.font = .systemFont(ofSize: 10, weight: .medium)
+                    hint.textColor = UIColor.label.withAlphaComponent(0.5)
                     key.view.addSubview(hint)
                     key.hint = hint
                 }
@@ -511,7 +513,7 @@ final class TypingView: UIView {
         if let held = altTouch, touches.contains(held) {
             if !altBar.isHidden {
                 selectAlternate(at: held.location(in: self).x)
-            } else if let symbol = altSwipe, altStartY - held.location(in: self).y > 13 {
+            } else if let symbol = altSwipe, isSwipeUp(to: held.location(in: self)) {
                 // Swipe up: the letter just typed becomes the symbol in the key's corner.
                 cancelAlternates()
                 delegate?.typingReplaceLast(with: symbol)
@@ -602,7 +604,7 @@ final class TypingView: UIView {
         altTouch = touch
         altKey = key
         altSwipe = options.first
-        altStartY = touch.location(in: self).y
+        altStart = touch.location(in: self)
         altTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self = self, let held = self.altTouch, self.active[held] === key else { return }
@@ -659,6 +661,13 @@ final class TypingView: UIView {
             label.backgroundColor = i == index ? .systemBlue : .clear
             label.textColor = i == index ? .white : .label
         }
+    }
+
+    /// A deliberate upward flick: far enough, and clearly more up than sideways,
+    /// so ordinary typing drift never turns a letter into a symbol.
+    private func isSwipeUp(to point: CGPoint) -> Bool {
+        let up = altStart.y - point.y
+        return up > Self.swipeDistance && up > abs(point.x - altStart.x) * 1.5
     }
 
     private func cancelAlternates() {

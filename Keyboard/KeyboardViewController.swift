@@ -86,6 +86,11 @@ final class KeyboardViewController: UIInputViewController {
         get { defaults.object(forKey: "darker") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "darker") }
     }
+    /// Off by default: once there are fixed emoji, the bar shows only those.
+    private var recentEmojiOn: Bool {
+        get { defaults.bool(forKey: "showRecentEmoji") }
+        set { defaults.set(newValue, forKey: "showRecentEmoji") }
+    }
     private var emojiBarOn: Bool {
         get { defaults.bool(forKey: "emojiBar") }
         set { defaults.set(newValue, forKey: "emojiBar") }
@@ -297,6 +302,7 @@ final class KeyboardViewController: UIInputViewController {
         typingView.clicksOn = clicksOn
         typingView.hapticsOn = hapticsOn
         typingView.showsHints = hintsOn
+        if emojiBarOn { buildEmojiBar() }
         updateShade()
         menuButton.menu = makeMenu()
         updateHeight()
@@ -641,7 +647,7 @@ final class KeyboardViewController: UIInputViewController {
             emojiStack.addArrangedSubview(button)
         }
         pinned.forEach { add($0, isPinned: true) }
-        if !pinned.isEmpty {
+        if !pinned.isEmpty && recentEmojiOn {
             let gap = UIView()
             gap.widthAnchor.constraint(equalToConstant: 9).isActive = true
             let line = UIView()
@@ -656,7 +662,13 @@ final class KeyboardViewController: UIInputViewController {
             ])
             emojiStack.addArrangedSubview(gap)
         }
-        for emoji in recentEmoji + Self.starterEmoji { add(emoji, isPinned: false) }
+        // With fixed emoji set, the rest only shows when Recent Emoji is switched on.
+        // With none set, the starter set shows so there is something to pin.
+        if pinned.isEmpty {
+            for emoji in (recentEmojiOn ? recentEmoji : []) + Self.starterEmoji { add(emoji, isPinned: false) }
+        } else if recentEmojiOn {
+            for emoji in recentEmoji + Self.starterEmoji { add(emoji, isPinned: false) }
+        }
         emojiScroll.contentOffset = .zero
     }
 
@@ -765,6 +777,7 @@ final class KeyboardViewController: UIInputViewController {
         let options = UIMenu(title: "Keyboard", image: UIImage(systemName: "keyboard"), children: [
             toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
             toggle("Key Symbols", "character.textbox", hintsOn) { $0.hintsOn = $1 },
+            toggle("Recent Emoji", "clock", recentEmojiOn) { $0.recentEmojiOn = $1 },
             toggle("Darker Background", "moon", darkerOn) { $0.darkerOn = $1 },
             toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
