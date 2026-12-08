@@ -95,6 +95,22 @@ struct KeyboardLookView: View {
                     }
                 }
 
+                Section {
+                    TextField("Up to four characters", text: Binding(
+                        get: { style.bottomKeys },
+                        set: {
+                            style.bottomKeys = $0
+                            save()
+                        }
+                    ))
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                } header: {
+                    Text("Bottom row keys")
+                } footer: {
+                    Text("Extra keys beside the space bar, such as @ ? and a full stop. Type any characters you want, or clear the field to remove them.")
+                }
+
                 Section("Sizes and positions") {
                     ForEach(KeyboardStyle.Metric.allCases) { metric in
                         VStack(alignment: .leading, spacing: 2) {

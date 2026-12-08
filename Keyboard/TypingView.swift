@@ -88,6 +88,7 @@ final class TypingView: UIView {
     var style = KeyboardStyle() {
         didSet {
             guard oldValue != style else { return }
+            if oldValue.bottomKeys != style.bottomKeys { return rebuild() }
             restyle()
             refreshLabels()
             setNeedsLayout()
@@ -300,9 +301,16 @@ final class TypingView: UIView {
             if showsNumberRow { middle.insert(digits, at: 0) }
             middle.append([Key(.symbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         }
-        let modeKey = Key(page == .letters ? .symbols : .letters, units: showsGlobe ? 1.3 : 1.5)
-        let bottom = [modeKey, Key(.language, units: showsGlobe ? 1.0 : 1.15),
-                      Key(.space, units: showsGlobe ? 3.95 : 4.85), Key(.enter, units: 2.5)]
+        // Bottom row: 123, language, the user's extra keys around a shorter space bar, return.
+        let extras = style.bottomKeys.map { Key(.char(String($0)), units: 0.85) }
+        let modeKey = Key(page == .letters ? .symbols : .letters, units: extras.isEmpty ? 1.5 : 1.25)
+        let language = Key(.language, units: extras.isEmpty ? 1.15 : 1.0)
+        let enter = Key(.enter, units: extras.isEmpty ? 2.5 : 1.6)
+        let used = modeKey.units + language.units + enter.units + CGFloat(extras.count) * 0.85
+            + (showsGlobe ? 1.25 : 0)
+        let space = Key(.space, units: 10 - used)
+        // The first extra key sits left of the space bar, the rest to its right.
+        let bottom = [modeKey, language] + extras.prefix(1) + [space] + extras.dropFirst() + [enter]
         return middle + [bottom]
     }
 

@@ -118,6 +118,13 @@ struct KeyboardStyle: Codable, Equatable {
         set { colours[paint.rawValue] = newValue }
     }
 
+    /// The extra character keys on the bottom row, in order. Empty means none.
+    /// At most four, so the space bar stays usable.
+    var bottomKeys: String {
+        get { colours["bottomKeys"] ?? "@?." }
+        set { colours["bottomKeys"] = String(newValue.filter { !$0.isWhitespace }.prefix(4)) }
+    }
+
     static func load(from directory: URL) -> KeyboardStyle {
         let url = directory.appendingPathComponent(fileName)
         guard let data = try? Data(contentsOf: url),

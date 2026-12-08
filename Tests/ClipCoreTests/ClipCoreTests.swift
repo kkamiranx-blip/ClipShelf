@@ -143,6 +143,9 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertNil(style[.key])
         style[.keyHeight] = 500          // out of range: held at the top of the range
         style[.letterSize] = 27.2        // rounded to the slider step
+        XCTAssertEqual(style.bottomKeys, "@?.")
+        style.bottomKeys = " , . ! ? ; : "     // spaces dropped, held to four keys
+        XCTAssertEqual(style.bottomKeys, ",.!?")
         style[.key] = "FF8800"
         XCTAssertEqual(style[.keyHeight], 64)
         XCTAssertEqual(style[.letterSize], 27)

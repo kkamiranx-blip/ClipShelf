@@ -1122,6 +1122,25 @@ final class KeyboardViewController: UIInputViewController {
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
             toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
         ])
+        let rowChoices: [(String, String)] = [
+            ("@  ?  .", "@?."), (",  .", ",."), (".  ,  ?  !", ".,?!"), ("@  .", "@."),
+            ("؟  ،  .", "؟،."), ("None", ""),
+        ]
+        var rowActions = rowChoices.map { title, keys in
+            UIAction(title: title, state: style.bottomKeys == keys ? .on : .off) { [weak self] _ in
+                guard let self = self else { return }
+                self.style.bottomKeys = keys
+                self.style.save(to: self.location.directory)
+                self.applySettings()
+            }
+        }
+        if !rowChoices.contains(where: { $0.1 == style.bottomKeys }) {
+            // A custom set typed in the app's settings.
+            rowActions.insert(UIAction(title: style.bottomKeys.map(String.init).joined(separator: "  "),
+                                       state: .on) { _ in }, at: 0)
+        }
+        let bottomRow = UIMenu(title: "Bottom Row Keys", image: UIImage(systemName: "keyboard.badge.ellipsis"),
+                               children: rowActions)
         let look = UIMenu(options: .displayInline, children: [
             UIAction(title: "Preset Gallery", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                 self?.openPresetGallery()
@@ -1129,6 +1148,7 @@ final class KeyboardViewController: UIInputViewController {
             UIAction(title: "Adjust Sizes and Colours", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
                 self?.openAdjust()
             },
+            bottomRow,
             UIAction(title: arabicOn ? "Switch to English" : "Switch to Arabic",
                      image: UIImage(systemName: "character.bubble")) { [weak self] _ in
                 self?.typingToggleLanguage()
