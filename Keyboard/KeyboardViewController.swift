@@ -160,6 +160,8 @@ final class KeyboardViewController: UIInputViewController {
     /// Built the first time it is opened.
     private var emojiPicker: EmojiPickerView?
     private var showingGallery = false
+    private var showingEmojiKeys = false
+    private var emojiKeys: EmojiPickerView?
     private var presetGallery: PresetGalleryView?
 
     private var activeSections: [ClipSection] {
@@ -246,6 +248,7 @@ final class KeyboardViewController: UIInputViewController {
         showingClips = false
         showingEmojiPicker = false
         showingGallery = false
+        showingEmojiKeys = false
         applyMode(animated: false)
         typingView.resetPage()
         // Pick up sizes and colours changed in the app since the keyboard last showed.
@@ -1181,6 +1184,8 @@ final class KeyboardViewController: UIInputViewController {
         let change = {
             self.typingPage.isHidden = self.showingClips || self.showingEmojiPicker || self.showingGallery
             self.presetGallery?.isHidden = !self.showingGallery
+            self.emojiKeys?.isHidden = !self.showingEmojiKeys
+            if self.showingEmojiKeys { self.typingPage.isHidden = true }
             self.clipsPage.isHidden = !self.showingClips
             self.emojiPicker?.isHidden = !self.showingEmojiPicker
         }
@@ -1650,6 +1655,41 @@ extension KeyboardViewController: TypingViewDelegate {
     func typingReplaceLast(with text: String) {
         deleteOnce()
         typingInsert(text)
+    }
+
+    func typingShowEmoji() {
+        let panel: EmojiPickerView
+        if let existing = emojiKeys {
+            panel = existing
+            panel.refresh()
+        } else {
+            panel = EmojiPickerView(directory: location.directory, headerHeight: 42, typing: true)
+            panel.isHidden = true
+            panel.onType = { [weak self] emoji in self?.insertPlain(emoji) }
+            panel.onDelete = { [weak self] in
+                self?.deleteOnce()
+                self?.updateShift()
+            }
+            panel.onDone = { [weak self] in
+                self?.showingEmojiKeys = false
+                self?.applyMode(animated: true)
+            }
+            panel.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(panel)
+            NSLayoutConstraint.activate([
+                panel.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.topPadding),
+                panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -Self.bottomPadding),
+            ])
+            emojiKeys = panel
+        }
+        panel.hapticsOn = hapticsOn
+        showingClips = false
+        showingEmojiPicker = false
+        showingGallery = false
+        showingEmojiKeys = true
+        applyMode(animated: true)
     }
 
     func typingToggleLanguage() {

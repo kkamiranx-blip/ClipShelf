@@ -6,6 +6,10 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
 
     /// Called when the user is finished, so the keyboard can show the keys again.
     var onDone: (() -> Void)?
+    /// Set to make this an emoji keyboard: a tap types the emoji instead of pinning it.
+    var onType: ((String) -> Void)?
+    var onDelete: (() -> Void)?
+    private let typing: Bool
 
     private static let catalog: [(title: String, emoji: String)] = [
         ("Smileys", "😀😃😄😁😆😅🤣😂🙂🙃😉😊😇🥰😍🤩😘😗😚😙🥲😋😛😜🤪😝🤑🤗🤭🤫🤔🤐🤨😐😑😶😏😒🙄😬🤥😌😔😪🤤😴😷🤒🤕🤢🤮🥵🥶🥴😵🤯🤠🥳🥸😎🤓🧐😕😟🙁☹️😮😯😲😳🥺😦😧😨😰😥😢😭😱😖😣😞😓😩😫🥱😤😡😠🤬😈👿💀☠️💩🤡👻👽🤖"),
@@ -60,7 +64,8 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
     private let tick = UISelectionFeedbackGenerator()
     var hapticsOn = true
 
-    init(directory: URL, headerHeight: CGFloat) {
+    init(directory: URL, headerHeight: CGFloat, typing: Bool = false) {
+        self.typing = typing
         self.directory = directory
         pins = EmojiPins.load(from: directory)
         sections = Self.catalog.map { ($0.title, EmojiPins.parse($0.emoji, limit: .max)) }
@@ -74,7 +79,7 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
 
         var done = UIButton.Configuration.plain()
         if #available(iOS 26.0, *) { done = .glass() } else { done = .gray() }
-        done.title = "Done"
+        done.title = typing ? "ABC" : "Done"
         done.cornerStyle = .capsule
         done.baseForegroundColor = .label
         done.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
@@ -82,8 +87,13 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
 
         var clear = UIButton.Configuration.plain()
-        clear.title = "Clear"
-        clear.baseForegroundColor = .secondaryLabel
+        if typing {
+            clear.image = UIImage(systemName: "delete.left")
+            clear.baseForegroundColor = .label
+        } else {
+            clear.title = "Clear"
+            clear.baseForegroundColor = .secondaryLabel
+        }
         let clearButton = UIButton(configuration: clear)
         clearButton.addTarget(self, action: #selector(clearTapped), for: .touchUpInside)
 
@@ -135,7 +145,11 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     private func updateTitle() {
-        titleLabel.text = pins.isEmpty ? "Tap emoji to pin them" : "\(pins.count) pinned"
+        if typing {
+            titleLabel.text = "Emoji"
+        } else {
+            titleLabel.text = pins.isEmpty ? "Tap emoji to pin them" : "\(pins.count) pinned"
+        }
     }
 
     private func commit() {
@@ -150,6 +164,7 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
     }
 
     @objc private func clearTapped() {
+        if typing { return onDelete?() ?? () }
         guard !pins.isEmpty else { return }
         pins = []
         commit()
@@ -176,7 +191,7 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
         let value = emoji(at: indexPath)
         emojiCell.label.text = value
         // In the catalogue, pinned emoji are marked so it is clear what is already chosen.
-        let marked = indexPath.section > 0 && pins.contains(value)
+        let marked = !typing && indexPath.section > 0 && pins.contains(value)
         emojiCell.contentView.backgroundColor = marked ? UIColor.label.withAlphaComponent(0.2) : .clear
         return cell
     }
@@ -187,7 +202,11 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
                                                                    for: indexPath)
         if let header = view as? Header {
             if indexPath.section == 0 {
-                header.label.text = pins.isEmpty ? "Your Emoji: none yet" : "Your Emoji (tap to remove)"
+                if typing {
+                    header.label.text = pins.isEmpty ? "" : "Your Emoji"
+                } else {
+                    header.label.text = pins.isEmpty ? "Your Emoji: none yet" : "Your Emoji (tap to remove)"
+                }
             } else {
                 header.label.text = sections[indexPath.section - 1].title
             }
@@ -202,6 +221,11 @@ final class EmojiPickerView: UIView, UICollectionViewDataSource, UICollectionVie
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         let value = emoji(at: indexPath)
+        if typing {
+            onType?(value)
+            if hapticsOn { tick.selectionChanged() }
+            return
+        }
         if let index = pins.firstIndex(of: value) {
             pins.remove(at: index)
         } else if pins.count < EmojiPins.limit {

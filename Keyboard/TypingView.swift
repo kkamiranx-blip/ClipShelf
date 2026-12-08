@@ -17,6 +17,8 @@ protocol TypingViewDelegate: AnyObject {
     func typingCursorMoveEnded()
     /// The language key: switch between English and Arabic.
     func typingToggleLanguage()
+    /// The emoji key: show the emoji panel in place of the keys.
+    func typingShowEmoji()
 }
 
 extension UIColor {
@@ -43,7 +45,7 @@ extension UIColor {
 final class TypingView: UIView {
 
     enum Action: Equatable {
-        case char(String), shift, delete, symbols, altSymbols, letters, space, enter, language
+        case char(String), shift, delete, symbols, altSymbols, letters, space, enter, language, emoji
     }
 
     private enum Page { case letters, symbols, altSymbols }
@@ -146,7 +148,8 @@ final class TypingView: UIView {
         "6": ["^"], "7": ["&"], "8": ["*"], "9": ["("], "0": [")", "°"],
         "-": ["–", "—", "•"], "$": ["€", "£", "¥", "₩"], "\"": ["“", "”", "„"], "'": ["‘", "’"],
         "?": ["¿"], "!": ["¡"], ".": ["…"], "&": ["§"],
-        "ا": ["أ", "إ", "آ", "ٱ"], "ي": ["ئ", "ى"], "ى": ["ئ"], "ء": ["ئ", "ؤ", "أ"], "ت": ["ة"], "و": ["ؤ"], "ه": ["ة"], "ل": ["لا"],
+        "ا": ["أ", "إ", "آ", "ٱ"], "ي": ["ئ", "ى"], "ى": ["ئ", "ي"], "ء": ["ئ", "ؤ", "أ", "إ"], "ة": ["ه"],
+        "ً": ["َ", "ُ", "ِ", "ّ", "ْ", "ٌ", "ٍ", "ً"], "و": ["ؤ"], "ه": ["ة"], "ل": ["لا"],
         "ك": ["گ"], "ب": ["پ"], "ج": ["چ"], "ف": ["ڤ"], "ز": ["ژ"], "،": [","], "؟": ["?"],
     ]
     private static let altCell: CGFloat = 38
@@ -275,15 +278,15 @@ final class TypingView: UIView {
         var middle: [[Key]]
         switch page {
         case .letters where arabic:
-            // The standard phone Arabic layout: eleven letters in the first two rows, ten in the
-            // third with ذ at the left and د at the right. There is no shift; ئ is on ى, لا on ل.
+            // The iOS Arabic layout: eleven letters in each of the first two rows and nine in the
+            // third, then delete. There is no shift; the other letters are on hold menus.
             func narrow(_ text: String, units: CGFloat) -> [Key] {
                 text.map { Key(.char(String($0)), units: units) }
             }
             middle = [
                 narrow("ضصثقفغعهخحج", units: 10.0 / 11),
-                narrow("شسيبلاتنمكط", units: 10.0 / 11),
-                narrow("ذءؤرىةوزظد", units: 10.0 / 11) + [Key(.delete, units: 10.0 / 11)],
+                narrow("شسيبلاتنمكة", units: 10.0 / 11),
+                narrow("ءظطذدزروى", units: 10.0 / 11) + [Key(.delete, units: 20.0 / 11)],
             ]
             if showsNumberRow { middle.insert(digits, at: 0) }
         case .letters:
@@ -302,16 +305,22 @@ final class TypingView: UIView {
             if showsNumberRow { middle.insert(digits, at: 0) }
             middle.append([Key(.symbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         }
-        // Bottom row: 123, language, the user's extra keys around a shorter space bar, return.
-        let extras = style.bottomKeys.map { Key(.char(String($0)), units: 0.85) }
-        let modeKey = Key(page == .letters ? .symbols : .letters, units: extras.isEmpty ? 1.5 : 1.25)
-        let language = Key(.language, units: extras.isEmpty ? 1.15 : 1.0)
-        let enter = Key(.enter, units: extras.isEmpty ? 2.5 : 1.6)
-        let used = modeKey.units + language.units + enter.units + CGFloat(extras.count) * 0.85
-            + (showsGlobe ? 1.25 : 0)
+        // Bottom row: 123, language, emoji, extra keys around a shorter space bar, return.
+        // Arabic has the marks key (hold it for the others) where iOS puts it, right of the space bar.
+        let extras = arabic ? [Key(.char("ً"), units: 0.95)]
+                            : style.bottomKeys.map { Key(.char(String($0)), units: 0.85) }
+        let roomy = extras.isEmpty
+        let modeKey = Key(page == .letters ? .symbols : .letters, units: roomy ? 1.4 : 1.15)
+        let language = Key(.language, units: roomy ? 1.1 : 0.9)
+        let emoji = Key(.emoji, units: roomy ? 1.1 : 0.9)
+        let enter = Key(.enter, units: roomy ? 2.2 : 1.5)
+        let used = modeKey.units + language.units + emoji.units + enter.units
+            + extras.reduce(0) { $0 + $1.units } + (showsGlobe ? 1.25 : 0)
         let space = Key(.space, units: 10 - used)
-        // The first extra key sits left of the space bar, the rest to its right.
-        let bottom = [modeKey, language] + extras.prefix(1) + [space] + extras.dropFirst() + [enter]
+        // In English the first extra key sits left of the space bar and the rest to its right.
+        let leading = arabic ? [] : Array(extras.prefix(1))
+        let trailing = arabic ? extras : Array(extras.dropFirst())
+        let bottom = [modeKey, language, emoji] + leading + [space] + trailing + [enter]
         return middle + [bottom]
     }
 
@@ -347,7 +356,7 @@ final class TypingView: UIView {
             }
         }
         globeButton.isHidden = !showsGlobe
-        spaceTag.text = arabic ? "AR" : "EN"
+        spaceTag.text = arabic ? "ع" : "EN"
         restyle()
         refreshLabels()
         setNeedsLayout()
@@ -411,10 +420,13 @@ final class TypingView: UIView {
                 switch key.action {
                 case .char(let value):
                     let capital = upper && value.uppercased() != value
-                    key.label.text = upper ? value.uppercased() : value
+                    // A combining mark needs something to sit on to be visible.
+                    let isMark = value.unicodeScalars.first?.properties.generalCategory == .nonspacingMark
+                    key.label.text = isMark ? "◌" + value : (upper ? value.uppercased() : value)
                     key.label.font = capital ? capsFont : lowerFont
                 case .space: key.label.text = nil
-                case .symbols: key.label.text = "123"
+                case .symbols: key.label.text = arabic ? "١٢٣" : "123"
+                case .emoji: key.icon.image = UIImage(systemName: "face.smiling")
                 case .altSymbols: key.label.text = "#+="
                 case .letters: key.label.text = arabic ? "أ ب" : "ABC"
                 case .language: key.label.text = arabic ? "EN" : "ع"
@@ -461,7 +473,13 @@ final class TypingView: UIView {
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
                 var frame = key.cell.insetBy(dx: keyGap, dy: insetY)
                 // Shift and delete are drawn narrower than their touch area, leaving a gap to the letters.
-                if !isBottom && !(arabic && page == .letters) {
+                if !isBottom && arabic && page == .letters {
+                    // Delete keeps its own width at the right edge, with a gap after the letters.
+                    if key.action == .delete {
+                        frame.origin.x += unit * 0.6
+                        frame.size.width -= unit * 0.6
+                    }
+                } else if !isBottom {
                     switch key.action {
                     case .shift, .altSymbols, .symbols:
                         frame.size.width -= trim
@@ -823,6 +841,8 @@ final class TypingView: UIView {
             rebuild()
         case .language:
             delegate?.typingToggleLanguage()
+        case .emoji:
+            delegate?.typingShowEmoji()
         case .shift, .delete:
             break
         }
