@@ -819,3 +819,53 @@ final class TypingView: UIView {
         }
     }
 }
+
+extension KeyboardPreset {
+    /// A small picture of a keyboard in this preset's colours and key shape.
+    func thumbnail(size: CGSize) -> UIImage {
+        let background = self.background.flatMap { UIColor(hex: $0) } ?? UIColor(white: 0.13, alpha: 1)
+        let strength = CGFloat(numbers[.backgroundStrength] ?? 1)
+        let keyColor = (key.flatMap { UIColor(hex: $0) } ?? UIColor(white: 1, alpha: 0.26))
+            .withAlphaComponent(key == nil ? 0.26 : CGFloat(numbers[.keyOpacity] ?? 1))
+        let textColor = text.flatMap { UIColor(hex: $0) } ?? .white
+        let outlineColor = outline.flatMap { UIColor(hex: $0) }
+        let scale = size.width / 150
+        let radius = CGFloat(numbers[.cornerRadius] ?? 8.5) * scale * 1.2
+        let gap = max(0.6, CGFloat(numbers[.keyGap] ?? 4.5) * scale * 0.9)
+        let rowGap = max(0.6, CGFloat(numbers[.rowGap] ?? 6) * scale * 0.9)
+        let line = CGFloat(numbers[.outlineWidth] ?? 0)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let bounds = CGRect(origin: .zero, size: size)
+            UIBezierPath(roundedRect: bounds, cornerRadius: size.height * 0.14).addClip()
+            // Glass presets let the backdrop through, shown here as a mid grey.
+            UIColor(white: 0.32, alpha: 1).setFill()
+            context.fill(bounds)
+            background.withAlphaComponent(strength).setFill()
+            context.fill(bounds)
+            let counts = [7, 6, 5]
+            let inset = size.width * 0.05
+            let rowHeight = (size.height - inset * 2) / CGFloat(counts.count)
+            let unit = (size.width - inset * 2) / 7
+            for (r, count) in counts.enumerated() {
+                let startX = inset + (7 - CGFloat(count)) / 2 * unit
+                for c in 0..<count {
+                    let cell = CGRect(x: startX + CGFloat(c) * unit, y: inset + CGFloat(r) * rowHeight,
+                                      width: unit, height: rowHeight).insetBy(dx: gap / 2, dy: rowGap / 2)
+                    let path = UIBezierPath(roundedRect: cell, cornerRadius: min(radius, cell.height / 2))
+                    keyColor.setFill()
+                    path.fill()
+                    if line > 0, let outlineColor = outlineColor {
+                        outlineColor.setStroke()
+                        path.lineWidth = max(0.5, line * 0.6)
+                        path.stroke()
+                    }
+                    // A dot stands in for the letter, in the preset's letter colour.
+                    let dot = min(cell.width, cell.height) * 0.26
+                    textColor.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: cell.midX - dot / 2, y: cell.midY - dot / 2,
+                                                width: dot, height: dot)).fill()
+                }
+            }
+        }
+    }
+}

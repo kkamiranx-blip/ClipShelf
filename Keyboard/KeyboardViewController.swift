@@ -141,8 +141,10 @@ final class KeyboardViewController: UIInputViewController {
     private enum AdjustTarget {
         case metric(KeyboardStyle.Metric)
         case paint(KeyboardStyle.Paint)
+        /// A strip of small keyboard pictures, one for each preset.
+        case presets
     }
-    private var adjustTarget = AdjustTarget.metric(.keyHeight)
+    private var adjustTarget = AdjustTarget.presets
     private let toolbarView = UIView()
     private let adjustBar = UIView()
     private let adjustDone = UIButton(type: .system)
@@ -740,6 +742,12 @@ final class KeyboardViewController: UIInputViewController {
             adjustValue.isHidden = true
             swatchScroll.isHidden = false
             buildSwatches(for: paint)
+        case .presets:
+            config?.attributedTitle = AttributedString("Presets", attributes: attributes)
+            adjustSlider.isHidden = true
+            adjustValue.isHidden = true
+            swatchScroll.isHidden = false
+            buildPresetStrip()
         }
         adjustPick.configuration = config
         adjustPick.menu = makeAdjustMenu()
@@ -776,7 +784,14 @@ final class KeyboardViewController: UIInputViewController {
             self.applyStyle()
             self.refreshAdjustBar()
         }
-        let presets = UIMenu(title: "Presets", image: UIImage(systemName: "swatchpalette"),
+        var showingStrip = false
+        if case .presets = adjustTarget { showingStrip = true }
+        let gallery = UIAction(title: "Preset Pictures", image: UIImage(systemName: "square.grid.2x2"),
+                               state: showingStrip ? .on : .off) { [weak self] _ in
+            self?.adjustTarget = .presets
+            self?.refreshAdjustBar()
+        }
+        let presets = UIMenu(title: "Presets by Name", image: UIImage(systemName: "swatchpalette"),
                              children: KeyboardPreset.categories.map { category in
             UIMenu(title: category, children: KeyboardPreset.all.filter { $0.category == category }.map { preset in
                 UIAction(title: preset.name) { [weak self] _ in
@@ -789,6 +804,7 @@ final class KeyboardViewController: UIInputViewController {
             })
         })
         return UIMenu(children: [
+            gallery,
             presets,
             UIMenu(title: "Sizes and Positions", options: .displayInline, children: sizes),
             UIMenu(title: "Colours", options: .displayInline, children: paints),
@@ -812,6 +828,33 @@ final class KeyboardViewController: UIInputViewController {
 
     @objc private func adjustSliderReleased() {
         style.save(to: location.directory)
+    }
+
+    /// Small keyboard pictures to tap. The keys below change to the tapped preset at once.
+    private func buildPresetStrip() {
+        swatchStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let size = CGSize(width: 62, height: 34)
+        for preset in KeyboardPreset.all {
+            let button = UIButton(type: .custom)
+            button.setImage(preset.thumbnail(size: size), for: .normal)
+            button.accessibilityLabel = preset.name
+            button.widthAnchor.constraint(equalToConstant: size.width).isActive = true
+            button.heightAnchor.constraint(equalToConstant: size.height).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                preset.apply(to: &self.style)
+                self.style.save(to: self.location.directory)
+                self.applyStyle()
+                // The name of the preset just picked shows on the button beside the strip.
+                var config = self.adjustPick.configuration
+                var attributes = AttributeContainer()
+                attributes.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+                config?.attributedTitle = AttributedString(preset.name, attributes: attributes)
+                self.adjustPick.configuration = config
+            }, for: .touchUpInside)
+            swatchStack.addArrangedSubview(button)
+        }
+        swatchScroll.contentOffset = .zero
     }
 
     private func buildSwatches(for paint: KeyboardStyle.Paint) {

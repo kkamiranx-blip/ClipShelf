@@ -57,21 +57,36 @@ struct KeyboardLookView: View {
                 .padding(.vertical, 6)
             Form {
                 Section {
-                    Menu {
-                        ForEach(KeyboardPreset.categories, id: \.self) { category in
-                            Menu(category) {
-                                ForEach(KeyboardPreset.all.filter { $0.category == category }) { preset in
-                                    Button(preset.name) {
-                                        preset.apply(to: &style)
-                                        save()
+                    ForEach(KeyboardPreset.categories, id: \.self) { category in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(category)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(KeyboardPreset.all.filter { $0.category == category }) { preset in
+                                        Button {
+                                            preset.apply(to: &style)
+                                            save()
+                                        } label: {
+                                            VStack(spacing: 4) {
+                                                Image(uiImage: preset.thumbnail(size: CGSize(width: 120, height: 66)))
+                                                Text(preset.name)
+                                                    .font(.caption2)
+                                                    .foregroundStyle(.primary)
+                                                    .lineLimit(1)
+                                            }
+                                            .frame(width: 120)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                             }
                         }
-                    } label: {
-                        Label("Choose a Preset", systemImage: "swatchpalette")
                     }
                     Toggle("Preview Arabic", isOn: $arabic)
+                } header: {
+                    Text("Presets")
                 } footer: {
                     if isShared {
                         Text("\(KeyboardPreset.all.count) presets. A colour preset keeps your own key and letter sizes.")
