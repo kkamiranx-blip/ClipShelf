@@ -776,7 +776,20 @@ final class KeyboardViewController: UIInputViewController {
             self.applyStyle()
             self.refreshAdjustBar()
         }
+        let presets = UIMenu(title: "Presets", image: UIImage(systemName: "swatchpalette"),
+                             children: KeyboardPreset.categories.map { category in
+            UIMenu(title: category, children: KeyboardPreset.all.filter { $0.category == category }.map { preset in
+                UIAction(title: preset.name) { [weak self] _ in
+                    guard let self = self else { return }
+                    preset.apply(to: &self.style)
+                    self.style.save(to: self.location.directory)
+                    self.applyStyle()
+                    self.refreshAdjustBar()
+                }
+            })
+        })
         return UIMenu(children: [
+            presets,
             UIMenu(title: "Sizes and Positions", options: .displayInline, children: sizes),
             UIMenu(title: "Colours", options: .displayInline, children: paints),
             UIMenu(options: .displayInline, children: [reset]),

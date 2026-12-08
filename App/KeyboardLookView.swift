@@ -40,64 +40,85 @@ struct KeyboardLookView: View {
     }
 
     var body: some View {
-        Form {
-            Section {
-                KeyboardPreview(style: style, arabic: arabic)
-                    .frame(height: previewHeight)
-                    .padding(.top, 6)
-                    .background(
-                        ZStack {
-                            Color(white: 0.17)
-                            previewBackground
-                        }
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .environment(\.colorScheme, .dark)
-                    .listRowInsets(EdgeInsets())
-                Toggle("Preview Arabic", isOn: $arabic)
-            } footer: {
-                if !isShared {
-                    Text("The app and keyboard are not sharing storage on this install, so changes made here will not reach the keyboard. Use Adjust Sizes and Colours in the keyboard's ⋯ menu instead.")
-                }
-            }
-
-            Section("Sizes and positions") {
-                ForEach(KeyboardStyle.Metric.allCases) { metric in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(metric.title)
-                            Spacer()
-                            Text(label(for: metric))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: binding(for: metric), in: metric.range, step: metric.step)
+        VStack(spacing: 0) {
+            // The preview stays put while the settings scroll underneath it.
+            KeyboardPreview(style: style, arabic: arabic)
+                .frame(height: previewHeight)
+                .padding(.top, 6)
+                .background(
+                    ZStack {
+                        Color(white: 0.17)
+                        previewBackground
                     }
-                }
-            }
-
-            Section("Colours") {
-                ForEach(KeyboardStyle.Paint.allCases) { paint in
-                    HStack {
-                        ColorPicker(paint.title, selection: binding(for: paint), supportsOpacity: false)
-                        if style[paint] != nil {
-                            Button("Standard") {
-                                style[paint] = nil
-                                save()
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .environment(\.colorScheme, .dark)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+            Form {
+                Section {
+                    Menu {
+                        ForEach(KeyboardPreset.categories, id: \.self) { category in
+                            Menu(category) {
+                                ForEach(KeyboardPreset.all.filter { $0.category == category }) { preset in
+                                    Button(preset.name) {
+                                        preset.apply(to: &style)
+                                        save()
+                                    }
+                                }
                             }
-                            .buttonStyle(.borderless)
+                        }
+                    } label: {
+                        Label("Choose a Preset", systemImage: "swatchpalette")
+                    }
+                    Toggle("Preview Arabic", isOn: $arabic)
+                } footer: {
+                    if isShared {
+                        Text("\(KeyboardPreset.all.count) presets. A colour preset keeps your own key and letter sizes.")
+                    } else {
+                        Text("The app and keyboard are not sharing storage on this install, so changes made here will not reach the keyboard. Use Adjust Sizes and Colours in the keyboard's ⋯ menu instead.")
+                    }
+                }
+
+                Section("Sizes and positions") {
+                    ForEach(KeyboardStyle.Metric.allCases) { metric in
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(metric.title)
+                                Spacer()
+                                Text(label(for: metric))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                            }
+                            Slider(value: binding(for: metric), in: metric.range, step: metric.step)
                         }
                     }
                 }
-            }
 
-            Section {
-                Button("Reset Everything", role: .destructive) {
-                    style = KeyboardStyle()
-                    save()
+                Section("Colours") {
+                    ForEach(KeyboardStyle.Paint.allCases) { paint in
+                        HStack {
+                            ColorPicker(paint.title, selection: binding(for: paint), supportsOpacity: false)
+                            if style[paint] != nil {
+                                Button("Standard") {
+                                    style[paint] = nil
+                                    save()
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button("Reset Everything", role: .destructive) {
+                        style = KeyboardStyle()
+                        save()
+                    }
                 }
             }
         }
+        .background(Color(.systemGroupedBackground))
         .navigationTitle("Keyboard Look")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { style = KeyboardStyle.load(from: directory) }

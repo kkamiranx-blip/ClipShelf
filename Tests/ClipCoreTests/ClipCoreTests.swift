@@ -153,6 +153,19 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(KeyboardStyle.load(from: directory)[.key], "FF8800")
     }
 
+    func testPresetsAreManyUniqueAndKeepLetterSizes() {
+        XCTAssertGreaterThanOrEqual(KeyboardPreset.all.count, 50)
+        XCTAssertEqual(Set(KeyboardPreset.all.map(\.name)).count, KeyboardPreset.all.count)
+        XCTAssertTrue(KeyboardPreset.all.allSatisfy { KeyboardPreset.categories.contains($0.category) })
+        var style = KeyboardStyle()
+        style[.letterSize] = 31
+        let dracula = KeyboardPreset.all.first { $0.name == "Dracula" }
+        dracula?.apply(to: &style)
+        XCTAssertEqual(style[.key], "44475A")
+        XCTAssertEqual(style[.backgroundStrength], 1)
+        XCTAssertEqual(style[.letterSize], 31)   // a colour preset leaves the user's sizes alone
+    }
+
     func testClearKeepsSnippets() {
         var history = ClipHistory()
         history.add("a"); history.add("b"); history.add("c")
