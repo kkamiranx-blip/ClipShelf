@@ -38,7 +38,7 @@ extension UIColor {
     }
 }
 
-/// The typing keys, laid out and coloured like the iOS 26 system keyboard.
+/// The typing keys: English and Arabic layouts, drawn in the user's own sizes and colours.
 ///
 /// One view handles every touch itself instead of using a button per key. That
 /// keeps memory low and lets a touch that lands between keys go to the nearest one.
@@ -154,7 +154,6 @@ final class TypingView: UIView {
     ]
     private static let altCell: CGFloat = 38
     private var altTouch: UITouch?
-    private var altKey: Key?
     private var altTimer: Timer?
     /// Options in the order they are drawn, left to right.
     private var altOptions: [String] = []
@@ -718,7 +717,6 @@ final class TypingView: UIView {
         guard let base = Self.alternates[value] else { return }
         let options = upper ? base.map { $0.uppercased() } : base
         altTouch = touch
-        altKey = key
         altSwipe = options.first
         altStart = touch.location(in: self)
         altTimer = Timer.scheduledTimer(withTimeInterval: 0.38, repeats: false) { [weak self] _ in
@@ -790,7 +788,6 @@ final class TypingView: UIView {
         altTimer?.invalidate()
         altTimer = nil
         altTouch = nil
-        altKey = nil
         altSwipe = nil
         altBar.isHidden = true
     }
