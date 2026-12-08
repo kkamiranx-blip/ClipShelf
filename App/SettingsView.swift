@@ -29,6 +29,14 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    NavigationLink("Keyboard Look") {
+                        KeyboardLookView(directory: model.location.directory, isShared: model.location.isShared)
+                    }
+                } footer: {
+                    Text("Key sizes, spacing, positions and colours, with a live preview. The same sliders are in the keyboard's ⋯ menu under Adjust Sizes and Colours.")
+                }
+
+                Section {
                     TextField("Type your emoji here", text: $fixedEmoji)
                         .onChange(of: fixedEmoji) { text in
                             EmojiPins.save(EmojiPins.parse(text), to: model.location.directory)

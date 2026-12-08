@@ -1,0 +1,133 @@
+import Foundation
+
+/// The user's own sizes and colours for the keyboard. Kept beside the clip log,
+/// so the app and the keyboard share one look when they share a folder.
+///
+/// Values are stored by name, so a file written by an older build still loads
+/// and anything it lacks falls back to its default.
+struct KeyboardStyle: Codable, Equatable {
+
+    /// Every adjustable size, in points unless noted.
+    enum Metric: String, CaseIterable, Identifiable {
+        case keyHeight, keyGap, rowGap, cornerRadius
+        case letterSize, capsSize, hintSize
+        case sideMargin, topInset, bottomInset
+        case outlineWidth, keyOpacity, backgroundStrength
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .keyHeight: return "Key Height"
+            case .keyGap: return "Gap Between Keys"
+            case .rowGap: return "Gap Between Rows"
+            case .cornerRadius: return "Key Corners"
+            case .letterSize: return "Lowercase Letters"
+            case .capsSize: return "Capital Letters"
+            case .hintSize: return "Corner Symbols"
+            case .sideMargin: return "Side Margin"
+            case .topInset: return "Space Above"
+            case .bottomInset: return "Space Below"
+            case .outlineWidth: return "Key Outline"
+            case .keyOpacity: return "Key Opacity"
+            case .backgroundStrength: return "Background Strength"
+            }
+        }
+
+        var range: ClosedRange<Double> {
+            switch self {
+            case .keyHeight: return 30...64
+            case .keyGap: return 0...14
+            case .rowGap: return 0...20
+            case .cornerRadius: return 0...26
+            case .letterSize, .capsSize: return 12...40
+            case .hintSize: return 6...18
+            case .sideMargin: return 0...24
+            case .topInset, .bottomInset: return 0...40
+            case .outlineWidth: return 0...4
+            case .keyOpacity: return 0.05...1
+            case .backgroundStrength: return 0...1
+            }
+        }
+
+        var standard: Double {
+            switch self {
+            case .keyHeight: return 44
+            case .keyGap: return 4.5
+            case .rowGap: return 6
+            case .cornerRadius: return 8.5
+            case .letterSize, .capsSize: return 25
+            case .hintSize: return 10
+            case .sideMargin: return 3
+            case .topInset: return 1
+            case .bottomInset: return 2
+            case .outlineWidth: return 0
+            case .keyOpacity: return 1
+            case .backgroundStrength: return 0.56
+            }
+        }
+
+        /// The smallest change a slider makes.
+        var step: Double {
+            switch self {
+            case .keyOpacity, .backgroundStrength: return 0.01
+            case .outlineWidth: return 0.25
+            default: return 0.5
+            }
+        }
+
+        /// Shown as a percentage rather than points.
+        var isFraction: Bool { self == .keyOpacity || self == .backgroundStrength }
+    }
+
+    /// Every adjustable colour. Unset means the standard look.
+    enum Paint: String, CaseIterable, Identifiable {
+        case key, text, outline, background
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .key: return "Key Colour"
+            case .text: return "Letter Colour"
+            case .outline: return "Outline Colour"
+            case .background: return "Background Colour"
+            }
+        }
+    }
+
+    static let fileName = "keyboard-style.json"
+
+    private var numbers: [String: Double] = [:]
+    /// Colours as six hex digits, such as "1C1C1E".
+    private var colours: [String: String] = [:]
+
+    subscript(metric: Metric) -> Double {
+        get {
+            let value = numbers[metric.rawValue] ?? metric.standard
+            return min(max(value, metric.range.lowerBound), metric.range.upperBound)
+        }
+        set {
+            let stepped = (newValue / metric.step).rounded() * metric.step
+            numbers[metric.rawValue] = min(max(stepped, metric.range.lowerBound), metric.range.upperBound)
+        }
+    }
+
+    subscript(paint: Paint) -> String? {
+        get { colours[paint.rawValue] }
+        set { colours[paint.rawValue] = newValue }
+    }
+
+    static func load(from directory: URL) -> KeyboardStyle {
+        let url = directory.appendingPathComponent(fileName)
+        guard let data = try? Data(contentsOf: url),
+              let style = try? JSONDecoder().decode(KeyboardStyle.self, from: data) else { return KeyboardStyle() }
+        return style
+    }
+
+    func save(to directory: URL) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(self) else { return }
+        try? data.write(to: directory.appendingPathComponent(Self.fileName), options: .atomic)
+    }
+}

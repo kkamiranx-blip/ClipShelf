@@ -13,10 +13,6 @@ final class KeyboardViewController: UIInputViewController {
     private static let topPadding: CGFloat = 1
     private static let bottomPadding: CGFloat = 2
     private static let toolbarHeight: CGFloat = 48
-    /// Key height before the user's own adjustment; the row gap is added on top.
-    private static let keyHeight: CGFloat = 42
-    /// (half gap between keys, gap between rows) for each Key Spacing choice.
-    private static let spacings: [(CGFloat, CGFloat)] = [(1.5, 4), (2.25, 6), (3, 8), (3, 11)]
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -81,32 +77,15 @@ final class KeyboardViewController: UIInputViewController {
         get { defaults.object(forKey: "haptics") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "haptics") }
     }
-    private var keyHeightStep: Int {
-        get { defaults.integer(forKey: "keyHeightStep") }
-        set { defaults.set(newValue, forKey: "keyHeightStep") }
+    private var arabicOn: Bool {
+        get { defaults.bool(forKey: "arabic") }
+        set { defaults.set(newValue, forKey: "arabic") }
     }
-    private var spacingChoice: Int {
-        get { defaults.object(forKey: "keySpacing") as? Int ?? 1 }
-        set { defaults.set(newValue, forKey: "keySpacing") }
-    }
-    private var spacing: (CGFloat, CGFloat) {
-        Self.spacings[min(max(spacingChoice, 0), Self.spacings.count - 1)]
-    }
-    private var lowerLetterSize: Int {
-        get { defaults.object(forKey: "lowerLetterSize") as? Int ?? 25 }
-        set { defaults.set(newValue, forKey: "lowerLetterSize") }
-    }
-    private var capsLetterSize: Int {
-        get { defaults.object(forKey: "capsLetterSize") as? Int ?? 25 }
-        set { defaults.set(newValue, forKey: "capsLetterSize") }
-    }
+    /// The user's sizes and colours, shared with the app.
+    private var style = KeyboardStyle()
     private var hintsOn: Bool {
         get { defaults.object(forKey: "keyHints") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "keyHints") }
-    }
-    private var darkerOn: Bool {
-        get { defaults.object(forKey: "darker") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "darker") }
     }
     /// Off by default: once there are fixed emoji, the bar shows only those.
     private var recentEmojiOn: Bool {
@@ -154,6 +133,28 @@ final class KeyboardViewController: UIInputViewController {
 
     private var heightConstraint: NSLayoutConstraint?
     private var toolbarHeightConstraints: [NSLayoutConstraint] = []
+    private var pageTopConstraints: [NSLayoutConstraint] = []
+    private var pageBottomConstraints: [NSLayoutConstraint] = []
+
+    // The adjust bar: one slider or colour strip in place of the top bar, so the
+    // keys stay on screen and change live while it is dragged.
+    private enum AdjustTarget {
+        case metric(KeyboardStyle.Metric)
+        case paint(KeyboardStyle.Paint)
+    }
+    private var adjustTarget = AdjustTarget.metric(.keyHeight)
+    private let toolbarView = UIView()
+    private let adjustBar = UIView()
+    private let adjustDone = UIButton(type: .system)
+    private let adjustPick = UIButton(type: .system)
+    private let adjustSlider = UISlider()
+    private let adjustValue = UILabel()
+    private let swatchScroll = UIScrollView()
+    private let swatchStack = UIStackView()
+    private static let swatches = [
+        "FFFFFF", "D1D1D6", "8E8E93", "48484A", "2C2C2E", "1C1C1E", "000000", "FF453A", "FF9F0A", "FFD60A",
+        "30D158", "63E6E2", "40C8E0", "0A84FF", "5E5CE6", "BF5AF2", "FF375F", "AC8E68",
+    ]
     private var showingClips = false
     private var showingEmojiPicker = false
     /// Built the first time it is opened.
@@ -221,6 +222,10 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // Lets the keyboard set its own height, so the system never leaves a band of
+        // an earlier keyboard's height above it.
+        inputView?.allowsSelfSizing = true
+        style = KeyboardStyle.load(from: location.directory)
         buildInterface()
         _ = store   // force the lazy init on the main thread
         requestSupplementaryLexicon { [weak self] lexicon in
@@ -240,6 +245,8 @@ final class KeyboardViewController: UIInputViewController {
         showingEmojiPicker = false
         applyMode(animated: false)
         typingView.resetPage()
+        // Pick up sizes and colours changed in the app since the keyboard last showed.
+        style = KeyboardStyle.load(from: location.directory)
         applySettings()
         applyEmojiMode(rebuild: true)
         updateShade()
@@ -270,6 +277,14 @@ final class KeyboardViewController: UIInputViewController {
             $0.delaysTouchesBegan = false
             $0.delaysTouchesEnded = false
         }
+        // After a switch from another keyboard the system can keep that keyboard's height
+        // and leave an empty band above ours. Re-applying our height makes it resize.
+        if let height = heightConstraint {
+            height.isActive = false
+            height.isActive = true
+            view.setNeedsLayout()
+            view.superview?.setNeedsLayout()
+        }
         // The host app has the field ready by now, so shift and suggestions are right from the first key.
         readField()
         // Load the dictionary before the first word, off the main thread.
@@ -290,38 +305,28 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateShade() {
-        guard darkerOn else { return shade.opacity = 0 }
-        shade.opacity = traitCollection.userInterfaceStyle == .dark ? 0.56 : 0.1
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        pollTimer?.invalidate()
-        pollTimer = nil
-        stopDeleting()
-    }
-
-    override func viewWillLayoutSubviews() {
-        typingView.showsGlobe = needsInputModeSwitchKey
-        updateHeight()
-        super.viewWillLayoutSubviews()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        updateHeight()
-        updateShade()
+        let strength = Float(style[.backgroundStrength])
+        if let custom = style[.background].flatMap({ UIColor(hex: $0) }) {
+            shade.colors = [custom.cgColor, custom.cgColor, custom.withAlphaComponent(0).cgColor]
+            shade.opacity = strength
+        } else {
+            let black = UIColor.black.cgColor
+            shade.colors = [black, black, UIColor.clear.cgColor]
+            shade.opacity = traitCollection.userInterfaceStyle == .dark ? strength : strength * 0.18
+        }
     }
 
     private func updateHeight() {
         let compact = traitCollection.verticalSizeClass == .compact
         let toolbar = compact ? Self.compactToolbarHeight : Self.toolbarHeight
-        // The system keyboard's rows are a little taller on the widest phones.
-        let key = Self.keyHeight + (view.bounds.width >= 428 ? 2 : 0) + CGFloat(keyHeightStep)
-        let pitch = compact ? Self.compactRowPitch : key + spacing.1
+        let pitch = compact ? Self.compactRowPitch : CGFloat(style[.keyHeight] + style[.rowGap])
         let rows = 4 + (numberRowOn ? TypingView.numberRowWeight : 0)
+        let top = CGFloat(style[.topInset]), bottom = CGFloat(style[.bottomInset])
         toolbarHeightConstraints.forEach { $0.constant = toolbar }
-        heightConstraint?.constant = Self.topPadding + toolbar + pitch * rows + Self.bottomPadding
+        pageTopConstraints.forEach { $0.constant = top }
+        pageBottomConstraints.forEach { $0.constant = -bottom }
+        let height = top + toolbar + pitch * rows + bottom
+        if heightConstraint?.constant != height { heightConstraint?.constant = height }
     }
 
     private func applySettings() {
@@ -329,10 +334,8 @@ final class KeyboardViewController: UIInputViewController {
         typingView.clicksOn = clicksOn
         typingView.hapticsOn = hapticsOn
         typingView.showsHints = hintsOn
-        typingView.keyGap = spacing.0
-        typingView.rowGap = spacing.1
-        typingView.letterSize = CGFloat(lowerLetterSize)
-        typingView.capsSize = CGFloat(capsLetterSize)
+        typingView.style = style
+        typingView.arabic = arabicOn
         if emojiBarOn { buildEmojiBar() }
         updateShade()
         menuButton.menu = makeMenu()
@@ -501,9 +504,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func buildInterface() {
         let root = view!
-        let black = UIColor.black.cgColor
         // Solid right up to the top edge, so no lighter band shows above the top bar.
-        shade.colors = [black, black, UIColor.clear.cgColor]
         shade.locations = [0, 0.9, 1]
         shade.cornerRadius = 27
         shade.cornerCurve = .continuous
@@ -514,11 +515,14 @@ final class KeyboardViewController: UIInputViewController {
         for page in [typingPage, clipsPage] {
             page.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(page)
+            let top = page.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.topPadding)
+            let bottom = page.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.bottomPadding)
+            pageTopConstraints.append(top)
+            pageBottomConstraints.append(bottom)
             NSLayoutConstraint.activate([
-                page.topAnchor.constraint(equalTo: root.topAnchor, constant: Self.topPadding),
+                top, bottom,
                 page.leadingAnchor.constraint(equalTo: root.leadingAnchor),
                 page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-                page.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -Self.bottomPadding),
             ])
         }
         buildTypingPage()
@@ -581,7 +585,7 @@ final class KeyboardViewController: UIInputViewController {
             emojiStack.heightAnchor.constraint(equalTo: emojiScroll.frameLayoutGuide.heightAnchor),
         ])
 
-        let toolbar = UIView()
+        let toolbar = toolbarView
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         typingPage.addSubview(toolbar)
         let middle = UIView()
@@ -632,6 +636,201 @@ final class KeyboardViewController: UIInputViewController {
         ])
         renderSuggestions()
         applyEmojiMode(rebuild: true)
+        buildAdjustBar()
+    }
+
+    // MARK: Adjust bar
+
+    private func buildAdjustBar() {
+        styleCircle(adjustDone, symbol: "checkmark", label: "Done adjusting")
+        adjustDone.addTarget(self, action: #selector(closeAdjust), for: .touchUpInside)
+
+        var pick = UIButton.Configuration.gray()
+        pick.cornerStyle = .capsule
+        pick.baseForegroundColor = .label
+        pick.image = UIImage(systemName: "chevron.up.chevron.down")
+        pick.imagePlacement = .trailing
+        pick.imagePadding = 4
+        pick.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        pick.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8)
+        pick.titleLineBreakMode = .byTruncatingTail
+        adjustPick.configuration = pick
+        adjustPick.showsMenuAsPrimaryAction = true
+        adjustPick.setContentCompressionResistancePriority(.required, for: .horizontal)
+        adjustPick.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        adjustSlider.addTarget(self, action: #selector(adjustSliderMoved), for: .valueChanged)
+        adjustSlider.addTarget(self, action: #selector(adjustSliderReleased),
+                               for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        adjustSlider.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        adjustValue.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
+        adjustValue.textAlignment = .right
+        adjustValue.widthAnchor.constraint(equalToConstant: 40).isActive = true
+
+        swatchScroll.showsHorizontalScrollIndicator = false
+        swatchStack.axis = .horizontal
+        swatchStack.spacing = 8
+        swatchStack.alignment = .center
+        swatchStack.translatesAutoresizingMaskIntoConstraints = false
+        swatchScroll.addSubview(swatchStack)
+        NSLayoutConstraint.activate([
+            swatchStack.leadingAnchor.constraint(equalTo: swatchScroll.contentLayoutGuide.leadingAnchor),
+            swatchStack.trailingAnchor.constraint(equalTo: swatchScroll.contentLayoutGuide.trailingAnchor),
+            swatchStack.topAnchor.constraint(equalTo: swatchScroll.contentLayoutGuide.topAnchor),
+            swatchStack.bottomAnchor.constraint(equalTo: swatchScroll.contentLayoutGuide.bottomAnchor),
+            swatchStack.heightAnchor.constraint(equalTo: swatchScroll.frameLayoutGuide.heightAnchor),
+            swatchScroll.heightAnchor.constraint(equalToConstant: 36),
+        ])
+
+        let row = UIStackView(arrangedSubviews: [adjustDone, adjustPick, adjustSlider, swatchScroll, adjustValue])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        adjustBar.addSubview(row)
+        adjustBar.isHidden = true
+        adjustBar.translatesAutoresizingMaskIntoConstraints = false
+        typingPage.addSubview(adjustBar)
+        NSLayoutConstraint.activate([
+            adjustBar.topAnchor.constraint(equalTo: toolbarView.topAnchor),
+            adjustBar.bottomAnchor.constraint(equalTo: toolbarView.bottomAnchor),
+            adjustBar.leadingAnchor.constraint(equalTo: toolbarView.leadingAnchor),
+            adjustBar.trailingAnchor.constraint(equalTo: toolbarView.trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: adjustBar.leadingAnchor, constant: 8),
+            row.trailingAnchor.constraint(equalTo: adjustBar.trailingAnchor, constant: -10),
+            row.topAnchor.constraint(equalTo: adjustBar.topAnchor, constant: 3),
+            row.heightAnchor.constraint(equalToConstant: 36),
+        ])
+    }
+
+    private func openAdjust() {
+        showingClips = false
+        showingEmojiPicker = false
+        applyMode(animated: false)
+        toolbarView.isHidden = true
+        adjustBar.isHidden = false
+        refreshAdjustBar()
+    }
+
+    @objc private func closeAdjust() {
+        style.save(to: location.directory)
+        adjustBar.isHidden = true
+        toolbarView.isHidden = false
+    }
+
+    /// Shows the slider or the colour strip for the chosen setting.
+    private func refreshAdjustBar() {
+        var config = adjustPick.configuration
+        var attributes = AttributeContainer()
+        attributes.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        switch adjustTarget {
+        case .metric(let metric):
+            config?.attributedTitle = AttributedString(metric.title, attributes: attributes)
+            adjustSlider.minimumValue = Float(metric.range.lowerBound)
+            adjustSlider.maximumValue = Float(metric.range.upperBound)
+            adjustSlider.value = Float(style[metric])
+            adjustSlider.isHidden = false
+            adjustValue.isHidden = false
+            swatchScroll.isHidden = true
+            showAdjustValue()
+        case .paint(let paint):
+            config?.attributedTitle = AttributedString(paint.title, attributes: attributes)
+            adjustSlider.isHidden = true
+            adjustValue.isHidden = true
+            swatchScroll.isHidden = false
+            buildSwatches(for: paint)
+        }
+        adjustPick.configuration = config
+        adjustPick.menu = makeAdjustMenu()
+    }
+
+    private func showAdjustValue() {
+        guard case .metric(let metric) = adjustTarget else { return }
+        let value = style[metric]
+        adjustValue.text = metric.isFraction ? "\(Int((value * 100).rounded()))%" : String(format: "%g", value)
+    }
+
+    private func makeAdjustMenu() -> UIMenu {
+        let sizes = KeyboardStyle.Metric.allCases.map { metric -> UIAction in
+            var on = false
+            if case .metric(let current) = adjustTarget { on = current == metric }
+            return UIAction(title: metric.title, state: on ? .on : .off) { [weak self] _ in
+                self?.adjustTarget = .metric(metric)
+                self?.refreshAdjustBar()
+            }
+        }
+        let paints = KeyboardStyle.Paint.allCases.map { paint -> UIAction in
+            var on = false
+            if case .paint(let current) = adjustTarget { on = current == paint }
+            return UIAction(title: paint.title, state: on ? .on : .off) { [weak self] _ in
+                self?.adjustTarget = .paint(paint)
+                self?.refreshAdjustBar()
+            }
+        }
+        let reset = UIAction(title: "Reset Everything", image: UIImage(systemName: "arrow.counterclockwise"),
+                             attributes: .destructive) { [weak self] _ in
+            guard let self = self else { return }
+            self.style = KeyboardStyle()
+            self.style.save(to: self.location.directory)
+            self.applyStyle()
+            self.refreshAdjustBar()
+        }
+        return UIMenu(children: [
+            UIMenu(title: "Sizes and Positions", options: .displayInline, children: sizes),
+            UIMenu(title: "Colours", options: .displayInline, children: paints),
+            UIMenu(options: .displayInline, children: [reset]),
+        ])
+    }
+
+    /// Redraws everything the style touches. Cheap enough to run on every slider tick.
+    private func applyStyle() {
+        typingView.style = style
+        updateHeight()
+        updateShade()
+    }
+
+    @objc private func adjustSliderMoved() {
+        guard case .metric(let metric) = adjustTarget else { return }
+        style[metric] = Double(adjustSlider.value)
+        showAdjustValue()
+        applyStyle()
+    }
+
+    @objc private func adjustSliderReleased() {
+        style.save(to: location.directory)
+    }
+
+    private func buildSwatches(for paint: KeyboardStyle.Paint) {
+        swatchStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let current = style[paint]
+        func add(_ hex: String?) {
+            let button = UIButton(type: .custom)
+            button.layer.cornerRadius = 14
+            button.layer.borderWidth = hex == current ? 2.5 : 0.5
+            button.layer.borderColor = (hex == current ? UIColor.systemBlue : UIColor.separator).cgColor
+            if let hex = hex {
+                button.backgroundColor = UIColor(hex: hex)
+                button.accessibilityLabel = "Colour \(hex)"
+            } else {
+                // No colour: back to the standard look.
+                button.setImage(UIImage(systemName: "circle.slash"), for: .normal)
+                button.tintColor = .label
+                button.accessibilityLabel = "Standard colour"
+            }
+            button.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+            button.addAction(UIAction { [weak self] _ in
+                guard let self = self else { return }
+                self.style[paint] = hex
+                self.style.save(to: self.location.directory)
+                self.applyStyle()
+                self.buildSwatches(for: paint)
+            }, for: .touchUpInside)
+            swatchStack.addArrangedSubview(button)
+        }
+        add(nil)
+        Self.swatches.forEach { add($0) }
     }
 
     // MARK: Emoji bar
@@ -860,33 +1059,20 @@ final class KeyboardViewController: UIInputViewController {
             toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
             toggle("Key Symbols", "character.textbox", hintsOn) { $0.hintsOn = $1 },
             toggle("Recent Emoji", "clock", recentEmojiOn) { $0.recentEmojiOn = $1 },
-            toggle("Darker Background", "moon", darkerOn) { $0.darkerOn = $1 },
             toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
             toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
         ])
-        func pick(_ title: String, _ symbol: String, _ current: Int, _ choices: [(String, Int)],
-                  _ set: @escaping (KeyboardViewController, Int) -> Void) -> UIMenu {
-            UIMenu(title: title, image: UIImage(systemName: symbol), options: .singleSelection,
-                   children: choices.map { name, value in
-                UIAction(title: name, state: value == current ? .on : .off) { [weak self] _ in
-                    guard let self = self else { return }
-                    set(self, value)
-                    self.applySettings()
-                }
-            })
-        }
-        let letterChoices = [("Smallest", 19), ("Small", 21), ("Medium", 23), ("Default", 25),
-                             ("Large", 27), ("Larger", 29), ("Largest", 31)]
-        let sizes = UIMenu(title: "Sizes", image: UIImage(systemName: "textformat.size"), children: [
-            pick("Key Height", "arrow.up.and.down", keyHeightStep,
-                 [("Shortest", -8), ("Shorter", -4), ("Default", 0), ("Taller", 4), ("Tallest", 8)]) { $0.keyHeightStep = $1 },
-            pick("Key Spacing", "arrow.left.and.right", spacingChoice,
-                 [("Tight", 0), ("Default", 1), ("Wide", 2), ("Apple", 3)]) { $0.spacingChoice = $1 },
-            pick("Lowercase Letters", "textformat.size.smaller", lowerLetterSize, letterChoices) { $0.lowerLetterSize = $1 },
-            pick("Capital Letters", "textformat.size.larger", capsLetterSize, letterChoices) { $0.capsLetterSize = $1 },
+        let look = UIMenu(options: .displayInline, children: [
+            UIAction(title: "Adjust Sizes and Colours", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
+                self?.openAdjust()
+            },
+            UIAction(title: arabicOn ? "Switch to English" : "Switch to Arabic",
+                     image: UIImage(systemName: "character.bubble")) { [weak self] _ in
+                self?.typingToggleLanguage()
+            },
         ])
-        return UIMenu(children: [open, options, sizes])
+        return UIMenu(children: [open, look, options])
     }
 
     // MARK: Switching between keys and clips
@@ -1038,7 +1224,8 @@ final class KeyboardViewController: UIInputViewController {
 
     /// The replacement space should make for `word`, if any.
     private func correction(for word: String) -> String? {
-        guard autocorrectOn, fieldAllowsCorrection, !word.isEmpty else { return nil }
+        // The dictionary is English, so Arabic typing is left exactly as typed.
+        guard autocorrectOn, fieldAllowsCorrection, !arabicOn, !word.isEmpty else { return nil }
         if let cached = cachedFix, cached.word == word { return cached.fix }
         // Typed faster than the background lookup: work it out now.
         return Self.fix(for: word, checker: checker, language: checkerLanguage, replacements: replacements)
@@ -1120,6 +1307,11 @@ final class KeyboardViewController: UIInputViewController {
         guard !word.isEmpty else {
             cachedFix = nil
             showSuggestions(word: "", fix: nil, others: [])
+            return
+        }
+        guard !arabicOn else {
+            cachedFix = (word, nil)
+            showSuggestions(word: word, fix: nil, others: [])
             return
         }
         let allowFix = autocorrectOn && fieldAllowsCorrection
@@ -1375,6 +1567,15 @@ extension KeyboardViewController: TypingViewDelegate {
     func typingReplaceLast(with text: String) {
         deleteOnce()
         typingInsert(text)
+    }
+
+    func typingToggleLanguage() {
+        arabicOn.toggle()
+        typingView.arabic = arabicOn
+        menuButton.menu = makeMenu()
+        currentWord = ""
+        cachedFix = nil
+        scheduleSuggestions()
     }
 
     func typingCursorMoveEnded() {

@@ -1,0 +1,134 @@
+import SwiftUI
+import UIKit
+
+/// The real keyboard keys, drawn inside the app so changes show as they are made.
+private struct KeyboardPreview: UIViewRepresentable {
+    let style: KeyboardStyle
+    let arabic: Bool
+
+    func makeUIView(context: Context) -> TypingView {
+        let view = TypingView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: TypingView, context: Context) {
+        view.style = style
+        view.arabic = arabic
+    }
+}
+
+/// Sliders and colour pickers for the keyboard's sizes and colours.
+/// The keyboard reads the same file, so it picks the changes up the next time it opens.
+struct KeyboardLookView: View {
+    let directory: URL
+    let isShared: Bool
+
+    @State private var style = KeyboardStyle()
+    @State private var arabic = false
+
+    private var previewHeight: CGFloat {
+        CGFloat((style[.keyHeight] + style[.rowGap]) * (4 + Double(TypingView.numberRowWeight)))
+    }
+
+    private var previewBackground: Color {
+        let strength = style[.backgroundStrength]
+        if let hex = style[.background], let custom = UIColor(hex: hex) {
+            return Color(custom).opacity(strength)
+        }
+        return Color.black.opacity(strength)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                KeyboardPreview(style: style, arabic: arabic)
+                    .frame(height: previewHeight)
+                    .padding(.top, 6)
+                    .background(
+                        ZStack {
+                            Color(white: 0.17)
+                            previewBackground
+                        }
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .environment(\.colorScheme, .dark)
+                    .listRowInsets(EdgeInsets())
+                Toggle("Preview Arabic", isOn: $arabic)
+            } footer: {
+                if !isShared {
+                    Text("The app and keyboard are not sharing storage on this install, so changes made here will not reach the keyboard. Use Adjust Sizes and Colours in the keyboard's ⋯ menu instead.")
+                }
+            }
+
+            Section("Sizes and positions") {
+                ForEach(KeyboardStyle.Metric.allCases) { metric in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(metric.title)
+                            Spacer()
+                            Text(label(for: metric))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: binding(for: metric), in: metric.range, step: metric.step)
+                    }
+                }
+            }
+
+            Section("Colours") {
+                ForEach(KeyboardStyle.Paint.allCases) { paint in
+                    HStack {
+                        ColorPicker(paint.title, selection: binding(for: paint), supportsOpacity: false)
+                        if style[paint] != nil {
+                            Button("Standard") {
+                                style[paint] = nil
+                                save()
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Button("Reset Everything", role: .destructive) {
+                    style = KeyboardStyle()
+                    save()
+                }
+            }
+        }
+        .navigationTitle("Keyboard Look")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { style = KeyboardStyle.load(from: directory) }
+    }
+
+    private func label(for metric: KeyboardStyle.Metric) -> String {
+        let value = style[metric]
+        return metric.isFraction ? "\(Int((value * 100).rounded()))%" : String(format: "%g pt", value)
+    }
+
+    private func binding(for metric: KeyboardStyle.Metric) -> Binding<Double> {
+        Binding(
+            get: { style[metric] },
+            set: {
+                style[metric] = $0
+                save()
+            }
+        )
+    }
+
+    private func binding(for paint: KeyboardStyle.Paint) -> Binding<Color> {
+        Binding(
+            get: { Color(style[paint].flatMap { UIColor(hex: $0) } ?? .gray) },
+            set: {
+                style[paint] = UIColor($0).hexString
+                save()
+            }
+        )
+    }
+
+    private func save() {
+        style.save(to: directory)
+    }
+}

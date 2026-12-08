@@ -137,6 +137,22 @@ final class ClipHistoryTests: XCTestCase {
         XCTAssertEqual(EmojiPins.load(from: directory), ["🔥", "✅"])
     }
 
+    func testKeyboardStyleDefaultsClampAndRoundTrip() throws {
+        var style = KeyboardStyle()
+        XCTAssertEqual(style[.keyHeight], 44)
+        XCTAssertNil(style[.key])
+        style[.keyHeight] = 500          // out of range: held at the top of the range
+        style[.letterSize] = 27.2        // rounded to the slider step
+        style[.key] = "FF8800"
+        XCTAssertEqual(style[.keyHeight], 64)
+        XCTAssertEqual(style[.letterSize], 27)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertEqual(KeyboardStyle.load(from: directory), KeyboardStyle())
+        style.save(to: directory)
+        XCTAssertEqual(KeyboardStyle.load(from: directory), style)
+        XCTAssertEqual(KeyboardStyle.load(from: directory)[.key], "FF8800")
+    }
+
     func testClearKeepsSnippets() {
         var history = ClipHistory()
         history.add("a"); history.add("b"); history.add("c")

@@ -15,6 +15,25 @@ protocol TypingViewDelegate: AnyObject {
     /// Swap the character just typed for the one picked from a key's hold menu.
     func typingReplaceLast(with text: String)
     func typingCursorMoveEnded()
+    /// The language key: switch between English and Arabic.
+    func typingToggleLanguage()
+}
+
+extension UIColor {
+    /// A colour from six hex digits, such as "1C1C1E". Nil if the text is not that.
+    convenience init?(hex: String) {
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        self.init(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255,
+                  blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    /// Six hex digits for this colour, ignoring its opacity.
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        func part(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "%02X%02X%02X", part(r), part(g), part(b))
+    }
 }
 
 /// The typing keys, laid out and coloured like the iOS 26 system keyboard.
@@ -24,7 +43,7 @@ protocol TypingViewDelegate: AnyObject {
 final class TypingView: UIView {
 
     enum Action: Equatable {
-        case char(String), shift, delete, symbols, altSymbols, letters, space, enter
+        case char(String), shift, delete, symbols, altSymbols, letters, space, enter, language
     }
 
     private enum Page { case letters, symbols, altSymbols }
@@ -65,30 +84,29 @@ final class TypingView: UIView {
         didSet { if oldValue != showsNumberRow { rebuild() } }
     }
     var hapticsOn = true
-    /// Half the gap between neighbouring keys, in points.
-    var keyGap: CGFloat = 2.25 {
-        didSet { if oldValue != keyGap { setNeedsLayout() } }
+    /// The user's sizes and colours. Setting it redraws the keys at once.
+    var style = KeyboardStyle() {
+        didSet {
+            guard oldValue != style else { return }
+            restyle()
+            refreshLabels()
+            setNeedsLayout()
+        }
     }
-    /// The gap between rows, in points.
-    var rowGap: CGFloat = 6 {
-        didSet { if oldValue != rowGap { setNeedsLayout() } }
+    /// Arabic letters instead of English ones.
+    var arabic = false {
+        didSet { if oldValue != arabic { rebuild() } }
     }
-    /// Letter sizes on the keys: one for lowercase, digits and symbols, one for capitals.
-    var letterSize: CGFloat = 25 {
-        didSet { if oldValue != letterSize { refreshLabels() } }
-    }
-    var capsSize: CGFloat = 25 {
-        didSet { if oldValue != capsSize { refreshLabels() } }
-    }
+    private var keyGap: CGFloat { CGFloat(style[.keyGap]) / 2 }
+    private var rowGap: CGFloat { CGFloat(style[.rowGap]) }
+    private var radius: CGFloat { CGFloat(style[.cornerRadius]) }
+    private var sideMargin: CGFloat { CGFloat(style[.sideMargin]) }
+    private var isUpper: Bool { page == .letters && shifted && !arabic }
     /// The small swipe-up symbols in the key corners.
     var showsHints = true {
         didSet { if oldValue != showsHints { rebuild() } }
     }
     var clicksOn = true
-    /// The small language tag in the corner of the space bar.
-    var languageTag = "EN" {
-        didSet { spaceTag.text = languageTag }
-    }
 
     private var page = Page.letters
     private var shifted = false
@@ -127,6 +145,8 @@ final class TypingView: UIView {
         "6": ["^"], "7": ["&"], "8": ["*"], "9": ["("], "0": [")", "°"],
         "-": ["–", "—", "•"], "$": ["€", "£", "¥", "₩"], "\"": ["“", "”", "„"], "'": ["‘", "’"],
         "?": ["¿"], "!": ["¡"], ".": ["…"], "&": ["§"],
+        "ا": ["أ", "إ", "آ", "ٱ"], "ي": ["ئ", "ى"], "و": ["ؤ"], "ه": ["ة"], "ل": ["لا"],
+        "ك": ["گ"], "ب": ["پ"], "ج": ["چ"], "ف": ["ڤ"], "ز": ["ژ"], "،": [","], "؟": ["?"],
     ]
     private static let altCell: CGFloat = 38
     private var altTouch: UITouch?
@@ -147,8 +167,6 @@ final class TypingView: UIView {
 
     /// System key size, corner radius and single fill colour, with tighter gaps than
     /// the system keyboard: 4.5 pt between keys and 6 pt between rows.
-    private static let sideMargin: CGFloat = 3
-    private static let cornerRadius: CGFloat = 8.5
     /// The number row is a little shorter than the letter rows.
     static let numberRowWeight: CGFloat = 0.89
 
@@ -177,7 +195,7 @@ final class TypingView: UIView {
         config.baseForegroundColor = .label
         globeButton.configuration = config
         globeButton.backgroundColor = Self.specialColor
-        globeButton.layer.cornerRadius = Self.cornerRadius
+        globeButton.layer.cornerRadius = 8.5
         globeButton.layer.cornerCurve = .continuous
         globeButton.accessibilityLabel = "Next keyboard"
         globeButton.isHidden = true
@@ -197,7 +215,6 @@ final class TypingView: UIView {
         altBar.layer.zPosition = 20
         addSubview(altBar)
 
-        spaceTag.text = languageTag
         spaceTag.font = .systemFont(ofSize: 10, weight: .medium)
         spaceTag.textColor = .secondaryLabel
         rebuild()
@@ -211,7 +228,7 @@ final class TypingView: UIView {
 
     /// Called by the controller at sentence starts. Caps lock always wins.
     func setAutoShift(_ on: Bool) {
-        guard !capsLock, page == .letters, shifted != on else { return }
+        guard !capsLock, !arabic, page == .letters, shifted != on else { return }
         shifted = on
         refreshLabels()
     }
@@ -253,9 +270,20 @@ final class TypingView: UIView {
             text.map { Key(.char(String($0))) }
         }
         let digits = chars("1234567890")
-        let punctuation = ".,?!'".map { Key(.char(String($0)), units: 1.4) }
+        let punctuation = (arabic ? ".،؟!'" : ".,?!'").map { Key(.char(String($0)), units: 1.4) }
         var middle: [[Key]]
         switch page {
+        case .letters where arabic:
+            // Eleven letters to a row, as on the system Arabic keyboard. There is no shift.
+            func narrow(_ text: String, units: CGFloat) -> [Key] {
+                text.map { Key(.char(String($0)), units: units) }
+            }
+            middle = [
+                narrow("ضصثقفغعهخحج", units: 10.0 / 11),
+                narrow("شسيبلاتنمكط", units: 10.0 / 11),
+                narrow("ذئءؤرىةوزظد", units: 8.9 / 11) + [Key(.delete, units: 1.1)],
+            ]
+            if showsNumberRow { middle.insert(digits, at: 0) }
         case .letters:
             middle = [
                 chars("qwertyuiop"),
@@ -272,8 +300,9 @@ final class TypingView: UIView {
             if showsNumberRow { middle.insert(digits, at: 0) }
             middle.append([Key(.symbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         }
-        let modeKey = Key(page == .letters ? .symbols : .letters, units: showsGlobe ? 1.55 : 2.1)
-        let bottom = [modeKey, Key(.space, units: showsGlobe ? 4.7 : 5.4), Key(.enter, units: 2.5)]
+        let modeKey = Key(page == .letters ? .symbols : .letters, units: showsGlobe ? 1.3 : 1.5)
+        let bottom = [modeKey, Key(.language, units: showsGlobe ? 1.0 : 1.15),
+                      Key(.space, units: showsGlobe ? 3.95 : 4.85), Key(.enter, units: 2.5)]
         return middle + [bottom]
     }
 
@@ -288,7 +317,6 @@ final class TypingView: UIView {
         for row in rows {
             for key in row {
                 key.view.isUserInteractionEnabled = false
-                key.view.layer.cornerRadius = Self.cornerRadius
                 key.view.layer.cornerCurve = .continuous
                 key.view.layer.shadowColor = UIColor.black.cgColor
                 key.view.layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -296,13 +324,10 @@ final class TypingView: UIView {
                 if showsHints, case .char(let value) = key.action, let symbol = Self.alternates[value]?.first {
                     let hint = UILabel()
                     hint.text = symbol
-                    hint.font = .systemFont(ofSize: 10, weight: .medium)
-                    hint.textColor = UIColor.label.withAlphaComponent(0.5)
                     key.view.addSubview(hint)
                     key.hint = hint
                 }
                 key.label.textAlignment = .center
-                key.label.textColor = .label
                 key.label.font = Self.wordFont   // letter keys get their size in refreshLabels
                 key.icon.contentMode = .center
                 key.icon.preferredSymbolConfiguration = Self.iconConfig
@@ -313,6 +338,7 @@ final class TypingView: UIView {
             }
         }
         globeButton.isHidden = !showsGlobe
+        spaceTag.text = arabic ? "AR" : "EN"
         restyle()
         refreshLabels()
         setNeedsLayout()
@@ -321,27 +347,56 @@ final class TypingView: UIView {
     /// Colours only. Runs when keys are built and when light or dark mode changes.
     private func restyle() {
         let dark = traitCollection.userInterfaceStyle == .dark
+        let text = textColor
+        let outline = CGFloat(style[.outlineWidth])
+        let outlineColor = (style[.outline].flatMap { UIColor(hex: $0) } ?? UIColor.label.withAlphaComponent(0.35))
+            .resolvedColor(with: traitCollection).cgColor
+        let hintFont = UIFont.systemFont(ofSize: CGFloat(style[.hintSize]), weight: .medium)
         for row in rows {
             for key in row {
                 key.view.backgroundColor = normalColor(key)
+                key.view.layer.cornerRadius = radius
+                key.view.layer.borderWidth = outline
+                key.view.layer.borderColor = outlineColor
                 // Flat in dark mode; light keys sit on a hairline shadow, as on the system keyboard.
-                key.view.layer.shadowOpacity = dark ? 0 : 0.18
-                key.icon.tintColor = key.action == .enter && returnProminent ? .white : .label
+                key.view.layer.shadowOpacity = dark || customKeyColor != nil ? 0 : 0.18
+                let prominent = key.action == .enter && returnProminent
+                key.icon.tintColor = prominent ? .white : text
+                key.label.textColor = text
+                key.hint?.font = hintFont
+                key.hint?.textColor = text.withAlphaComponent(0.5)
             }
         }
+        spaceTag.textColor = text.withAlphaComponent(0.6)
         globeButton.backgroundColor = Self.specialColor
+    }
+
+    /// The user's own key colour with their opacity, if they set one.
+    private var customKeyColor: UIColor? {
+        style[.key].flatMap { UIColor(hex: $0) }?.withAlphaComponent(CGFloat(style[.keyOpacity]))
+    }
+
+    private var textColor: UIColor {
+        style[.text].flatMap { UIColor(hex: $0) } ?? .label
     }
 
     private func normalColor(_ key: Key) -> UIColor {
         if key.action == .enter && returnProminent { return .systemBlue }
+        if let custom = customKeyColor { return custom }
         return key.isSpecial ? Self.specialColor : Self.letterColor
+    }
+
+    private var pressedColor: UIColor {
+        guard let custom = customKeyColor else { return Self.pressedLetterColor }
+        // A pressed key shows a lighter wash of the same colour.
+        return custom.withAlphaComponent(CGFloat(style[.keyOpacity]) * 0.55)
     }
 
     /// Text and icons only, so a shift change costs almost nothing.
     private func refreshLabels() {
-        let upper = page == .letters && shifted
-        let lowerFont = UIFont.systemFont(ofSize: letterSize, weight: .regular)
-        let capsFont = UIFont.systemFont(ofSize: capsSize, weight: .regular)
+        let upper = isUpper
+        let lowerFont = UIFont.systemFont(ofSize: CGFloat(style[.letterSize]), weight: .regular)
+        let capsFont = UIFont.systemFont(ofSize: CGFloat(style[.capsSize]), weight: .regular)
         for row in rows {
             for key in row {
                 switch key.action {
@@ -352,7 +407,8 @@ final class TypingView: UIView {
                 case .space: key.label.text = nil
                 case .symbols: key.label.text = "123"
                 case .altSymbols: key.label.text = "#+="
-                case .letters: key.label.text = "ABC"
+                case .letters: key.label.text = arabic ? "أ ب" : "ABC"
+                case .language: key.label.text = arabic ? "EN" : "ع"
                 case .shift:
                     let name = capsLock ? "capslock.fill" : (shifted ? "shift.fill" : "shift")
                     key.icon.image = UIImage(systemName: name)
@@ -379,7 +435,7 @@ final class TypingView: UIView {
         // Five rows means the top one is digits, which is drawn a little shorter.
         let weights: [CGFloat] = rows.indices.map { $0 == 0 && rows.count == 5 ? Self.numberRowWeight : 1 }
         let unitHeight = bounds.height / weights.reduce(0, +)
-        let unit = (bounds.width - Self.sideMargin * 2) / 10
+        let unit = (bounds.width - sideMargin * 2) / 10
         let trim = unit * 0.2
         rowBottoms = []
         var y: CGFloat = 0
@@ -390,13 +446,13 @@ final class TypingView: UIView {
             let isBottom = r == rows.count - 1
             let globeUnits: CGFloat = isBottom && showsGlobe ? 1.25 : 0
             let total = row.reduce(0) { $0 + $1.units } + globeUnits
-            var x = Self.sideMargin + (10 - total) / 2 * unit
+            var x = sideMargin + (10 - total) / 2 * unit
             for (i, key) in row.enumerated() {
                 let width = key.units * unit
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
                 var frame = key.cell.insetBy(dx: keyGap, dy: insetY)
                 // Shift and delete are drawn narrower than their touch area, leaving a gap to the letters.
-                if !isBottom {
+                if !isBottom && !(arabic && page == .letters) {
                     switch key.action {
                     case .shift, .altSymbols, .symbols:
                         frame.size.width -= trim
@@ -409,7 +465,7 @@ final class TypingView: UIView {
                 }
                 key.view.frame = frame
                 key.view.layer.shadowPath = UIBezierPath(
-                    roundedRect: key.view.bounds, cornerRadius: Self.cornerRadius).cgPath
+                    roundedRect: key.view.bounds, cornerRadius: radius).cgPath
                 if let hint = key.hint {
                     hint.sizeToFit()
                     hint.frame.origin = CGPoint(x: frame.width - hint.frame.width - 4, y: 1.5)
@@ -459,7 +515,7 @@ final class TypingView: UIView {
 
     private func setHighlighted(_ key: Key, _ on: Bool) {
         // The system keyboard only brightens a pressed key; nothing moves.
-        key.view.backgroundColor = on ? Self.pressedLetterColor : normalColor(key)
+        key.view.backgroundColor = on ? pressedColor : normalColor(key)
     }
 
     // MARK: Feedback
@@ -512,7 +568,7 @@ final class TypingView: UIView {
                 break   // fires when the finger lifts, so a brush past it does nothing
             default:
                 // Letters go in the moment the finger lands, so a press is never lost or late.
-                let upper = page == .letters && shifted
+                let upper = isUpper
                 perform(key.action)
                 if case .char(let value) = key.action {
                     armAlternates(for: key, value: value, upper: upper, touch: touch)
@@ -549,7 +605,8 @@ final class TypingView: UIView {
             let words = Int(wordRemainder / 26)
             if words != 0 {
                 wordRemainder -= CGFloat(words) * 26
-                delegate?.typingMoveCursor(byWords: words)
+                // Arabic runs right to left, so a drag to the right moves back through the text.
+                delegate?.typingMoveCursor(byWords: arabic ? -words : words)
                 if hapticsOn { tick.selectionChanged() }
             }
         } else {
@@ -559,7 +616,7 @@ final class TypingView: UIView {
             let moves = Int(trackRemainder / 8)
             if moves != 0 {
                 trackRemainder -= CGFloat(moves) * 8
-                delegate?.typingMoveCursor(by: moves)
+                delegate?.typingMoveCursor(by: arabic ? -moves : moves)
                 if hapticsOn { tick.selectionChanged() }
             }
         }
@@ -731,7 +788,7 @@ final class TypingView: UIView {
     private func perform(_ action: Action) {
         switch action {
         case .char(let value):
-            let out = page == .letters && shifted ? value.uppercased() : value
+            let out = isUpper ? value.uppercased() : value
             // Drop one-shot shift first: the delegate may turn it back on for a new sentence.
             if shifted && !capsLock {
                 shifted = false
@@ -755,6 +812,8 @@ final class TypingView: UIView {
         case .letters:
             page = .letters
             rebuild()
+        case .language:
+            delegate?.typingToggleLanguage()
         case .shift, .delete:
             break
         }
