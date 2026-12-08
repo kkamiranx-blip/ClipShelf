@@ -820,52 +820,54 @@ final class TypingView: UIView {
     }
 }
 
-extension KeyboardPreset {
-    /// A small picture of a keyboard in this preset's colours and key shape.
-    func thumbnail(size: CGSize) -> UIImage {
-        let background = self.background.flatMap { UIColor(hex: $0) } ?? UIColor(white: 0.13, alpha: 1)
-        let strength = CGFloat(numbers[.backgroundStrength] ?? 1)
-        let keyColor = (key.flatMap { UIColor(hex: $0) } ?? UIColor(white: 1, alpha: 0.26))
-            .withAlphaComponent(key == nil ? 0.26 : CGFloat(numbers[.keyOpacity] ?? 1))
-        let textColor = text.flatMap { UIColor(hex: $0) } ?? .white
-        let outlineColor = outline.flatMap { UIColor(hex: $0) }
-        let scale = size.width / 150
-        let radius = CGFloat(numbers[.cornerRadius] ?? 8.5) * scale * 1.2
-        let gap = max(0.6, CGFloat(numbers[.keyGap] ?? 4.5) * scale * 0.9)
-        let rowGap = max(0.6, CGFloat(numbers[.rowGap] ?? 6) * scale * 0.9)
-        let line = CGFloat(numbers[.outlineWidth] ?? 0)
-        return UIGraphicsImageRenderer(size: size).image { context in
-            let bounds = CGRect(origin: .zero, size: size)
-            UIBezierPath(roundedRect: bounds, cornerRadius: size.height * 0.14).addClip()
-            // Glass presets let the backdrop through, shown here as a mid grey.
-            UIColor(white: 0.32, alpha: 1).setFill()
-            context.fill(bounds)
-            background.withAlphaComponent(strength).setFill()
-            context.fill(bounds)
-            let counts = [7, 6, 5]
-            let inset = size.width * 0.05
-            let rowHeight = (size.height - inset * 2) / CGFloat(counts.count)
-            let unit = (size.width - inset * 2) / 7
-            for (r, count) in counts.enumerated() {
-                let startX = inset + (7 - CGFloat(count)) / 2 * unit
-                for c in 0..<count {
-                    let cell = CGRect(x: startX + CGFloat(c) * unit, y: inset + CGFloat(r) * rowHeight,
-                                      width: unit, height: rowHeight).insetBy(dx: gap / 2, dy: rowGap / 2)
-                    let path = UIBezierPath(roundedRect: cell, cornerRadius: min(radius, cell.height / 2))
-                    keyColor.setFill()
-                    path.fill()
-                    if line > 0, let outlineColor = outlineColor {
-                        outlineColor.setStroke()
-                        path.lineWidth = max(0.5, line * 0.6)
-                        path.stroke()
-                    }
-                    // A dot stands in for the letter, in the preset's letter colour.
-                    let dot = min(cell.width, cell.height) * 0.26
-                    textColor.setFill()
-                    UIBezierPath(ovalIn: CGRect(x: cell.midX - dot / 2, y: cell.midY - dot / 2,
-                                                width: dot, height: dot)).fill()
-                }
-            }
+/// Pictures of the real keyboard in each preset. The actual key view is drawn into
+/// an image, so a picture shows exactly what the preset gives: letters, shapes,
+/// spacing and colours.
+@MainActor
+enum PresetPhoto {
+    private static let keys: TypingView = {
+        let view = TypingView()
+        view.overrideUserInterfaceStyle = .dark
+        return view
+    }()
+    private static let cache = NSCache<NSString, UIImage>()
+
+    /// Call when the user's own sizes change, since every picture includes them.
+    static func reset() {
+        cache.removeAllObjects()
+    }
+
+    static func image(for preset: KeyboardPreset, base: KeyboardStyle, width: CGFloat) -> UIImage {
+        let name = "\(preset.name)|\(Int(width))" as NSString
+        if let cached = cache.object(forKey: name) { return cached }
+        var style = base
+        preset.apply(to: &style)
+
+        // Laid out at a real phone width, then scaled down, so proportions are true.
+        let fullWidth: CGFloat = 440
+        let keysHeight = CGFloat(style[.keyHeight] + style[.rowGap]) * (4 + TypingView.numberRowWeight)
+        let full = CGSize(width: fullWidth, height: keysHeight + 12)
+        let container = UIView(frame: CGRect(origin: .zero, size: full))
+        container.overrideUserInterfaceStyle = .dark
+        container.backgroundColor = UIColor(white: 0.2, alpha: 1)   // stands in for the system backdrop
+        let shade = UIView(frame: container.bounds)
+        let tint = style[.background].flatMap { UIColor(hex: $0) } ?? .black
+        shade.backgroundColor = tint.withAlphaComponent(CGFloat(style[.backgroundStrength]))
+        container.addSubview(shade)
+        keys.style = style
+        keys.frame = CGRect(x: 0, y: 6, width: fullWidth, height: keysHeight)
+        container.addSubview(keys)
+        container.layoutIfNeeded()
+
+        let scale = width / fullWidth
+        let size = CGSize(width: width, height: (full.height * scale).rounded())
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 12).addClip()
+            context.cgContext.scaleBy(x: scale, y: scale)
+            container.layer.render(in: context.cgContext)
         }
+        keys.removeFromSuperview()
+        cache.setObject(image, forKey: name)
+        return image
     }
 }

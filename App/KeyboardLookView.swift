@@ -63,20 +63,20 @@ struct KeyboardLookView: View {
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 10) {
+                                LazyHStack(spacing: 12) {
                                     ForEach(KeyboardPreset.all.filter { $0.category == category }) { preset in
                                         Button {
                                             preset.apply(to: &style)
                                             save()
                                         } label: {
                                             VStack(spacing: 4) {
-                                                Image(uiImage: preset.thumbnail(size: CGSize(width: 120, height: 66)))
+                                                Image(uiImage: PresetPhoto.image(for: preset, base: style, width: 230))
                                                 Text(preset.name)
-                                                    .font(.caption2)
+                                                    .font(.caption)
                                                     .foregroundStyle(.primary)
                                                     .lineLimit(1)
                                             }
-                                            .frame(width: 120)
+                                            .frame(width: 230)
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -165,6 +165,7 @@ struct KeyboardLookView: View {
     }
 
     private func save() {
+        PresetPhoto.reset()   // every picture includes the user's own sizes
         style.save(to: directory)
     }
 }

@@ -154,7 +154,7 @@ final class ClipHistoryTests: XCTestCase {
     }
 
     func testPresetsAreManyUniqueAndKeepLetterSizes() {
-        XCTAssertGreaterThanOrEqual(KeyboardPreset.all.count, 50)
+        XCTAssertGreaterThanOrEqual(KeyboardPreset.all.count, 100)
         XCTAssertEqual(Set(KeyboardPreset.all.map(\.name)).count, KeyboardPreset.all.count)
         XCTAssertTrue(KeyboardPreset.all.allSatisfy { KeyboardPreset.categories.contains($0.category) })
         var style = KeyboardStyle()

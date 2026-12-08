@@ -37,7 +37,8 @@ struct KeyboardPreset: Identifiable {
     }
 
     static let categories = ["System", "Android Style", "Dark", "Glass", "Light", "Editor Themes",
-                             "Colourful", "Retro", "Sizes"]
+                             "Pastel", "Neon",
+                             "Jewel Tones", "Colourful", "Retro", "Shapes", "Sizes"]
 
     static let all: [KeyboardPreset] = [
         make("System", "ClipShelf Default", nil, nil, nil,
@@ -108,6 +109,52 @@ struct KeyboardPreset: Identifiable {
         make("Retro", "Mechanical", "2B2B2B", "E8E4D9", "2B2B2B", outline: "1A1A1A", [.cornerRadius: 4, .outlineWidth: 1.5]),
         make("Retro", "Handheld Green", "CADC9F", "306230", "E0F8CF", [.cornerRadius: 3]),
         make("Retro", "Blueprint", "0B3C78", "0B3C78", "FFFFFF", outline: "FFFFFF", [.outlineWidth: 1]),
+
+        make("Editor Themes", "Ayu Dark", "0A0E14", "1F2430", "B3B1AD"),
+        make("Editor Themes", "Ayu Mirage", "1F2430", "2D3444", "CBCCC6"),
+        make("Editor Themes", "Ayu Light", "FAFAFA", "EDEFF1", "5C6773"),
+        make("Editor Themes", "Night Owl", "011627", "0B2942", "D6DEEB"),
+        make("Editor Themes", "Palenight", "292D3E", "3A3F58", "A6ACCD"),
+        make("Editor Themes", "Deep Ocean", "0F111A", "1A1C25", "8F93A2"),
+        make("Editor Themes", "Kanagawa", "1F1F28", "2A2A37", "DCD7BA"),
+        make("Editor Themes", "Synthwave", "262335", "34294F", "FF7EDB"),
+        make("Editor Themes", "Cobalt", "193549", "1F4662", "FFC600"),
+        make("Editor Themes", "Oceanic", "1B2B34", "343D46", "D8DEE9"),
+        make("Editor Themes", "Horizon", "1C1E26", "2E303E", "FAB795"),
+        make("Editor Themes", "GitHub Light", "FFFFFF", "F6F8FA", "24292F", outline: "D0D7DE", [.outlineWidth: 0.5]),
+        make("Editor Themes", "Zenburn", "3F3F3F", "4F4F4F", "DCDCCC"),
+        make("Editor Themes", "Tomorrow Night", "1D1F21", "373B41", "C5C8C6"),
+
+        make("Pastel", "Pastel Pink", "FFE4EC", "FFC2D4", "7A2E4A"),
+        make("Pastel", "Pastel Blue", "E3F2FD", "BBDEFB", "1A3A5C"),
+        make("Pastel", "Pastel Mint", "E0F7EF", "B8EBD8", "1F5A45"),
+        make("Pastel", "Pastel Lilac", "F1E6FF", "DCC6FF", "4A2E7A"),
+        make("Pastel", "Peach", "FFE8D6", "FFCDB2", "6B3A2A"),
+        make("Pastel", "Butter", "FFF6CC", "FFE799", "5C4A00"),
+
+        make("Neon", "Neon Green", "050505", "0F0F0F", "39FF14", outline: "39FF14", [.outlineWidth: 1]),
+        make("Neon", "Neon Pink", "050505", "0F0F0F", "FF10F0", outline: "FF10F0", [.outlineWidth: 1]),
+        make("Neon", "Neon Blue", "050505", "0F0F0F", "00E5FF", outline: "00E5FF", [.outlineWidth: 1]),
+        make("Neon", "Neon Orange", "050505", "0F0F0F", "FF6A00", outline: "FF6A00", [.outlineWidth: 1]),
+        make("Neon", "Vaporwave", "2D1B4E", "B967FF", "FFFB96"),
+        make("Neon", "Laser", "0A0014", "1E0038", "F9F871", outline: "9D4EDD", [.outlineWidth: 1]),
+
+        make("Jewel Tones", "Crimson", "1A0508", "8B0A1A", "FFE5E8"),
+        make("Jewel Tones", "Royal Blue", "08122B", "1E3A8A", "E0E7FF"),
+        make("Jewel Tones", "Emerald", "02150E", "047857", "D1FAE5"),
+        make("Jewel Tones", "Amber", "1F1300", "B45309", "FFF7E0"),
+        make("Jewel Tones", "Violet", "12061F", "6D28D9", "EDE9FE"),
+        make("Jewel Tones", "Teal", "021A1A", "0F766E", "CCFBF1"),
+        make("Jewel Tones", "Coffee", "1E1410", "5C4033", "F3E5D8"),
+        make("Jewel Tones", "Sand", "E8DCC4", "D2B48C", "3E2F1C"),
+        make("Jewel Tones", "Steel", "2A3038", "4A5560", "E6EBF0"),
+        make("Jewel Tones", "Wine", "1C0A12", "5E1B34", "F8E1EA"),
+
+        make("Shapes", "Round Keys", nil, nil, nil, [.cornerRadius: 26, .keyGap: 6]),
+        make("Shapes", "Square Keys", nil, nil, nil, [.cornerRadius: 0]),
+        make("Shapes", "Outline Only", "000000", "FFFFFF", "FFFFFF", outline: "FFFFFF",
+             [.keyOpacity: 0.05, .backgroundStrength: 0.5, .outlineWidth: 1]),
+        make("Shapes", "Blue Outline", "111111", "1C1C1E", "FFFFFF", outline: "0A84FF", [.outlineWidth: 2]),
 
         make("Sizes", "Compact", nil, nil, nil, [.keyHeight: 36, .keyGap: 3, .rowGap: 4, .letterSize: 21, .capsSize: 21]),
         make("Sizes", "Large Keys", nil, nil, nil, [.keyHeight: 54, .letterSize: 29, .capsSize: 29]),
