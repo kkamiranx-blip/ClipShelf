@@ -90,7 +90,7 @@ final class TypingView: UIView {
     var style = KeyboardStyle() {
         didSet {
             guard oldValue != style else { return }
-            if oldValue.bottomKeys != style.bottomKeys { return rebuild() }
+            if oldValue.bottomKeys != style.bottomKeys || batching { return rebuild() }
             restyle()
             refreshLabels()
             setNeedsLayout()
@@ -324,7 +324,26 @@ final class TypingView: UIView {
         return middle + [bottom]
     }
 
+    /// Several settings can change together when the keyboard opens. Inside a batch the
+    /// keys are rebuilt once at the end instead of once per setting, which keeps start-up fast.
+    private var batching = false
+    private var rebuildWaiting = false
+
+    func batch(_ changes: () -> Void) {
+        batching = true
+        changes()
+        batching = false
+        if rebuildWaiting {
+            rebuildWaiting = false
+            rebuild()
+        }
+    }
+
     private func rebuild() {
+        if batching {
+            rebuildWaiting = true
+            return
+        }
         // Keys are about to be replaced, so let go of any finger still holding one.
         cancelAlternates()
         for (touch, key) in Array(active) { finish(touch, key: key, fire: false) }

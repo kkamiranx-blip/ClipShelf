@@ -160,6 +160,8 @@ final class KeyboardViewController: UIInputViewController {
     /// Built the first time it is opened.
     private var emojiPicker: EmojiPickerView?
     private var showingGallery = false
+    private var clipsBuilt = false
+    private var adjustBuilt = false
     private var showingEmojiKeys = false
     private var emojiKeys: EmojiPickerView?
     private var presetGallery: PresetGalleryView?
@@ -336,13 +338,15 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applySettings() {
-        typingView.showsNumberRow = numberRowOn
         typingView.clicksOn = clicksOn
         typingView.hapticsOn = hapticsOn
-        typingView.showsHints = hintsOn
-        typingView.style = style
-        typingView.arabic = arabicOn
-        if emojiBarOn { buildEmojiBar() }
+        typingView.batch {
+            typingView.showsGlobe = needsInputModeSwitchKey
+            typingView.showsNumberRow = numberRowOn
+            typingView.showsHints = hintsOn
+            typingView.style = style
+            typingView.arabic = arabicOn
+        }
         updateShade()
         menuButton.menu = makeMenu()
         updateHeight()
@@ -449,6 +453,7 @@ final class KeyboardViewController: UIInputViewController {
 
     private func applyRows() {
         pendingReload = false
+        guard clipsBuilt else { return }   // the list is built when it is first opened
         tableView.reloadData()
         updateEmptyState()
     }
@@ -531,8 +536,9 @@ final class KeyboardViewController: UIInputViewController {
                 page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             ])
         }
+        // Only the typing page is built now. The clipboard list and the adjust bar are
+        // built the first time they are opened, so the keyboard appears sooner.
         buildTypingPage()
-        buildClipsPage()
 
         let height = root.heightAnchor.constraint(equalToConstant: 300)
         height.priority = UILayoutPriority(999)
@@ -641,8 +647,6 @@ final class KeyboardViewController: UIInputViewController {
             typingView.bottomAnchor.constraint(equalTo: typingPage.bottomAnchor),
         ])
         renderSuggestions()
-        applyEmojiMode(rebuild: true)
-        buildAdjustBar()
     }
 
     // MARK: Adjust bar
@@ -711,6 +715,10 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func openAdjust() {
+        if !adjustBuilt {
+            adjustBuilt = true
+            buildAdjustBar()
+        }
         showingClips = false
         showingEmojiPicker = false
         applyMode(animated: false)
@@ -860,7 +868,7 @@ final class KeyboardViewController: UIInputViewController {
     private func closePresetGallery() {
         showingGallery = false
         applyMode(animated: true)
-        if !adjustBar.isHidden { refreshAdjustBar() }
+        if adjustBuilt && !adjustBar.isHidden { refreshAdjustBar() }
     }
 
     private func buildSwatches(for paint: KeyboardStyle.Paint) {
@@ -1167,6 +1175,12 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func showClips(tab: Int) {
+        if !clipsBuilt {
+            clipsBuilt = true
+            buildClipsPage()
+            updateHeight()
+            accessNote.text = hasFullAccess ? nil : Self.accessText
+        }
         tabControl.selectedSegmentIndex = tab
         applyRows()
         showingClips = true
