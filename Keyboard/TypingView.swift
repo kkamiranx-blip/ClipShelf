@@ -146,7 +146,7 @@ final class TypingView: UIView {
         "6": ["^"], "7": ["&"], "8": ["*"], "9": ["("], "0": [")", "°"],
         "-": ["–", "—", "•"], "$": ["€", "£", "¥", "₩"], "\"": ["“", "”", "„"], "'": ["‘", "’"],
         "?": ["¿"], "!": ["¡"], ".": ["…"], "&": ["§"],
-        "ا": ["أ", "إ", "آ", "ٱ"], "ي": ["ئ", "ى"], "و": ["ؤ"], "ه": ["ة"], "ل": ["لا"],
+        "ا": ["أ", "إ", "آ", "ٱ"], "ي": ["ئ", "ى"], "ى": ["ئ"], "ء": ["ئ", "ؤ", "أ"], "ت": ["ة"], "و": ["ؤ"], "ه": ["ة"], "ل": ["لا"],
         "ك": ["گ"], "ب": ["پ"], "ج": ["چ"], "ف": ["ڤ"], "ز": ["ژ"], "،": [","], "؟": ["?"],
     ]
     private static let altCell: CGFloat = 38
@@ -275,14 +275,15 @@ final class TypingView: UIView {
         var middle: [[Key]]
         switch page {
         case .letters where arabic:
-            // Eleven letters to a row, as on the system Arabic keyboard. There is no shift.
+            // The standard phone Arabic layout: eleven letters in the first two rows, ten in the
+            // third with ذ at the left and د at the right. There is no shift; ئ is on ى, لا on ل.
             func narrow(_ text: String, units: CGFloat) -> [Key] {
                 text.map { Key(.char(String($0)), units: units) }
             }
             middle = [
                 narrow("ضصثقفغعهخحج", units: 10.0 / 11),
                 narrow("شسيبلاتنمكط", units: 10.0 / 11),
-                narrow("ذئءؤرىةوزظد", units: 8.9 / 11) + [Key(.delete, units: 1.1)],
+                narrow("ذءؤرىةوزظد", units: 10.0 / 11) + [Key(.delete, units: 10.0 / 11)],
             ]
             if showsNumberRow { middle.insert(digits, at: 0) }
         case .letters:
@@ -293,7 +294,7 @@ final class TypingView: UIView {
             ]
             if showsNumberRow { middle.insert(digits, at: 0) }
         case .symbols:
-            middle = [digits, chars("-/:;()$&@\"")]
+            middle = [digits, chars(arabic ? "-/:؛()$&@\"" : "-/:;()$&@\"")]
             if showsNumberRow { middle.append(chars("[]{}#%^*+=")) }
             middle.append([Key(.altSymbols, units: 1.5)] + punctuation + [Key(.delete, units: 1.5)])
         case .altSymbols:
