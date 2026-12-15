@@ -51,8 +51,6 @@ struct SettingsView: View {
                         .navigationTitle("\(Authorship.appName) Features")
                         .navigationBarTitleDisplayMode(.inline)
                     }
-                } footer: {
-                    Text("\(Authorship.appName). \(Authorship.line)")
                 }
 
                 Section {
@@ -109,6 +107,14 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("What it can't do")
+                }
+
+                Section("About") {
+                    LabeledContent("Author", value: Authorship.author)
+                    LabeledContent("Credits", value: Authorship.credits)
+                    if let url = URL(string: Authorship.repository) {
+                        Link("Source Code", destination: url)
+                    }
                 }
             }
             .navigationTitle("Settings")

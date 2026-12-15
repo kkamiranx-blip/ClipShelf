@@ -61,14 +61,6 @@ struct HistoryView: View {
                     .environmentObject(model)
             }
             .overlay(alignment: .bottom) { toastView }
-            .safeAreaInset(edge: .bottom) {
-                Text(Authorship.line)
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-            }
             .onAppear {
                 model.refresh()
                 results = model.history.search(query)

@@ -7,6 +7,8 @@ enum Authorship {
     static let appName = "Custom KB"
     static let author = "Kamal Ahmed"
     static let line = "Author: Kamal Ahmed"
+    static let credits = "Design and development: Kamal Ahmed"
+    static let repository = "https://github.com/kkamiranx-blip/ClipShelf"
 
     /// What the app does, for the Features screen. (symbol, title, detail)
     static let features: [(symbol: String, title: String, detail: String)] = [

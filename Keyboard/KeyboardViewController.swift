@@ -1194,7 +1194,6 @@ final class KeyboardViewController: UIInputViewController {
                 saveStyle()
             }
         })
-        let credit = UIAction(title: "\(Authorship.appName) · \(Authorship.line)", attributes: .disabled) { _ in }
         let look = UIMenu(options: .displayInline, children: [
             UIAction(title: "Preset Gallery", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                 self?.openPresetGallery()
@@ -1211,7 +1210,7 @@ final class KeyboardViewController: UIInputViewController {
                 self?.typingToggleLanguage()
             },
         ])
-        return UIMenu(children: [open, look, options, UIMenu(options: .displayInline, children: [credit])])
+        return UIMenu(children: [open, look, options])
     }
 
     // MARK: Switching between keys and clips

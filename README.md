@@ -1,61 +1,58 @@
-# ClipShelf
+# Custom KB
 
-A clipboard log for iPhone with its own keyboard. Switch to the ClipShelf keyboard
-with the globe key, tap a logged clip, and it is typed at the cursor in whatever
-app you are in. Works on a stock, sandboxed, sideloaded install (iOS 17 to 27).
+A custom keyboard for iPhone with a built-in clipboard log. English and Arabic
+layouts, live size and colour adjustments, 101 presets, RGB lighting and a split
+layout. For sideloaded installs (SideStore, AltStore and similar).
 
-Written from scratch. It shares no code, text or assets with any other clipboard tool.
+Author: Kamal Ahmed
 
-## What it does
+## Features
 
-- **Keyboard:** list of logged clips (pinned first). Tap to insert. Swipe a row to pin or delete. Space, delete, return and globe keys.
-- **Logging:** the keyboard checks the clipboard once a second while it is on screen; the app checks each time it opens.
-- **App:** search, pin, edit, delete, share, clear unpinned, history size (50 to 2000).
-- **Storage:** one JSON file on the device. There is no network code anywhere in the project.
-
-## What it cannot do
-
-- Log copies in the background. iOS only allows clipboard reads while the app or its keyboard is on screen.
-- Change Apple's keyboard or replace its dictation key. You reach ClipShelf with the globe key.
-- Log images. Text and links only.
-
-## Build the IPA (no Mac needed)
-
-1. Create a new **private** repository on GitHub and upload this folder to its `main` branch.
-2. Open the repository's **Actions** tab and wait for **Build IPA** to finish (a few minutes).
-3. Open **Releases › ClipShelf (latest build)** and download `ClipShelf.ipa`.
-
-The build runs the unit tests, generates the Xcode project with XcodeGen, compiles
-unsigned, and ad-hoc signs the result so the App Group entitlement is embedded.
+- **Full keyboard:** English and Arabic layouts, a number row, a language key and an emoji key.
+- **Clipboard log:** what you copy while the keyboard or app is open, with Favorites and Snippets. Tap a clip to type it.
+- **Live adjustments:** sliders for key height, gaps, corners, letter sizes, margins and more. The keys change as you drag.
+- **101 presets:** ready-made looks, shown as pictures of the real keyboard.
+- **Your own colours:** key, letter, outline and background.
+- **RGB lighting:** solid, breathing, cycle, wave and fluid, across the whole keyboard, the keys or just the letters.
+- **Split layout:** always or only in landscape, with an adjustable gap.
+- **Emoji:** an emoji panel, an emoji bar, and fixed emoji of your choice.
+- **Key symbols:** a symbol in each key's corner. Swipe up to type it, or hold the key for accents.
+- **Cursor control:** hold the space bar and drag to move by letter; sweep fast to jump by word.
+- **Typing help:** word suggestions, light auto-correction, your iOS text replacements, and bottom-row keys you choose.
 
 ## Install
 
-Open `ClipShelf.ipa` in SideStore or BariStore. It uses two app IDs (app + keyboard).
-If the installer asks about app extensions, choose **Keep App Extensions**: the keyboard is an extension.
-Install it as a real app: a keyboard extension is registered by iOS at install time,
-so running it inside LiveContainer will not make the keyboard appear.
+1. Download `CustomKB.ipa` from the [latest release](../../releases).
+2. Install it with SideStore, AltStore or another sideloading tool.
+3. Go to Settings > General > Keyboard > Keyboards > Add New Keyboard and choose Custom KB.
+4. Tap Custom KB in that list and turn on Allow Full Access.
+5. Keep one Apple keyboard in the list as well, so the globe key is always there.
 
-## Set up (once)
+## Privacy
 
-1. Settings › General › Keyboard › Keyboards › Add New Keyboard › **ClipShelf**.
-2. Tap ClipShelf in that list › **Allow Full Access** (iOS requires this for clipboard reads).
-3. Copy something, open the ClipShelf app once, and answer the paste prompt. Then Settings › ClipShelf › Paste from Other Apps › **Allow**. (That row may not exist until the app has asked once.)
-   The keyboard may also show an "Allow Paste" prompt the first time it logs; the same setting silences it.
-4. Optional capture trigger: in Shortcuts, add the **Log Clipboard to ClipShelf** action (or just say it to Siri), and bind it to Back Tap (Settings › Accessibility › Touch › Back Tap) or an NFC tag. It saves the current clipboard on demand.
+- There is no network code in the app or the keyboard. Nothing is sent anywhere.
+- Nothing you type is stored.
+- Full Access is needed for one thing: iOS requires it before a keyboard may read the clipboard.
+- The clipboard log stays on the device, is capped by the history size you set, and can be switched off in the keyboard's menu under Keyboard > Clipboard Logging.
 
-## Test status
+## Known limits
 
-- `swift test` (25 tests on the storage logic): passing on Linux, Swift 6.0.3.
-- The iOS build compiles and packages on GitHub Actions (Xcode 26.6).
-- On-device behaviour is still being verified. Settings › Diagnostics in the app shows how the install went.
+- iOS only lets a keyboard read the clipboard while the keyboard or the app is on screen, so copies made at other times are logged the next time it opens.
+- iOS uses its own keyboard in password fields and in apps that block third-party keyboards.
+- Auto-correction and suggestions are English only.
+- Text and links are logged; images are not.
 
-## Layout
+## Build
+
+The project is generated with [XcodeGen](https://github.com/yonaskolb/XcodeGen) from `project.yml`.
+The GitHub Actions workflow builds an unsigned IPA; your sideloading tool signs it.
 
 ```
-Sources/ClipCore/   storage logic + compact digest the keyboard reads (unit tested)
-Keyboard/           keyboard extension (UIKit)
-App/                app (SwiftUI)
-Tests/              unit tests
-project.yml         XcodeGen project definition
-.github/workflows/  IPA build
+xcodegen generate
+xcodebuild -project ClipShelf.xcodeproj -scheme ClipShelf -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+swift test
 ```
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
