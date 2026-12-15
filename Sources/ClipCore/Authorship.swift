@@ -15,7 +15,7 @@ enum Authorship {
         ("slider.horizontal.3", "Live adjustments", "Sliders for key height, gaps, corners, letter sizes, margins and more. The keys change as you drag."),
         ("swatchpalette", "101 presets", "Ready-made looks shown as real keyboard pictures: dark, light, glass, editor themes, neon and more."),
         ("paintpalette", "Your own colours", "Pick the key, letter, outline and background colours."),
-        ("light.max", "RGB lighting", "Solid, breathing, cycle, wave and fluid lighting in your own colour and speed."),
+        ("light.max", "RGB lighting", "Solid, breathing, cycle, wave and fluid lighting across the whole keyboard, the keys or just the letters."),
         ("rectangle.split.2x1", "Split layout", "Split the keys into two halves, always or only in landscape, with an adjustable gap."),
         ("face.smiling", "Emoji", "An emoji panel, an emoji bar, and fixed emoji of your choice."),
         ("character.textbox", "Key symbols", "A symbol in each key's corner: swipe up to type it, or hold the key for accents."),

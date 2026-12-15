@@ -177,6 +177,26 @@ struct KeyboardStyle: Codable, Equatable {
         }
     }
 
+    /// How much of the keyboard the lighting colours.
+    enum LightingCover: String, CaseIterable, Identifiable {
+        case everything, keys, letters
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .everything: return "Whole Keyboard"
+            case .keys: return "Keys"
+            case .letters: return "Letters and Outlines"
+            }
+        }
+    }
+
+    var lightingCover: LightingCover {
+        get { LightingCover(rawValue: colours["lightingCover"] ?? "") ?? .everything }
+        set { colours["lightingCover"] = newValue.rawValue }
+    }
+
     var lighting: Lighting {
         get { Lighting(rawValue: colours["lighting"] ?? "") ?? .off }
         set { colours["lighting"] = newValue.rawValue }

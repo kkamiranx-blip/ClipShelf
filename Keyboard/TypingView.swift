@@ -60,6 +60,8 @@ final class TypingView: UIView {
         let icon = UIImageView()
         /// The small symbol in the corner: swipe up on the key, or hold it, to type it.
         var hint: UILabel?
+        /// The fill the lighting gives this key, if lighting colours the keys.
+        var lit: UIColor?
         /// The full touch area, including the gaps around the drawn key.
         var cell = CGRect.zero
 
@@ -384,6 +386,9 @@ final class TypingView: UIView {
 
     /// Colours only. Runs when keys are built and when light or dark mode changes.
     private func restyle() {
+        if style.lighting == .off {
+            for row in rows { for key in row { key.lit = nil } }
+        }
         let dark = traitCollection.userInterfaceStyle == .dark
         let text = textColor
         let outline = CGFloat(style[.outlineWidth])
@@ -421,6 +426,7 @@ final class TypingView: UIView {
 
     private func normalColor(_ key: Key) -> UIColor {
         if key.action == .enter && returnProminent { return .systemBlue }
+        if let lit = key.lit { return lit }
         if let custom = customKeyColor { return custom }
         return key.isSpecial ? Self.specialColor : Self.letterColor
     }
@@ -464,7 +470,6 @@ final class TypingView: UIView {
     // MARK: RGB lighting
 
     private var lightingClock: CADisplayLink?
-    private var lightingStart = CACurrentMediaTime()
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -489,46 +494,81 @@ final class TypingView: UIView {
         applyLighting()
     }
 
-    /// Colours the letters and key outlines for the current moment.
+    /// The lighting colour at one spot (x and y from 0 to 1) at time `t`.
+    static func lightColor(_ mode: KeyboardStyle.Lighting, base: UIColor, t: Double, x: Double, y: Double) -> UIColor {
+        func hue(_ value: Double) -> CGFloat {
+            CGFloat((value.truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1))
+        }
+        switch mode {
+        case .off, .solid:
+            return base
+        case .breathe:
+            return base.withAlphaComponent(CGFloat(0.35 + 0.65 * (0.5 + 0.5 * sin(t * 2))))
+        case .cycle:
+            return UIColor(hue: hue(t * 0.12), saturation: 1, brightness: 1, alpha: 1)
+        case .wave:
+            return UIColor(hue: hue(x - t * 0.25), saturation: 1, brightness: 1, alpha: 1)
+        case .fluid:
+            // Two slow waves crossing, so the colour drifts rather than marches.
+            let flow = 0.5 + 0.25 * sin(x * 4 + t * 0.9) + 0.25 * sin(y * 3 - t * 0.6 + x * 2)
+            return UIColor(hue: hue(flow + t * 0.05), saturation: 0.9, brightness: 1, alpha: 1)
+        }
+    }
+
+    static func lightBase(_ style: KeyboardStyle) -> UIColor {
+        UIColor(red: CGFloat(style[.rgbRed]) / 255, green: CGFloat(style[.rgbGreen]) / 255,
+                blue: CGFloat(style[.rgbBlue]) / 255, alpha: 1)
+    }
+
+    /// Colours the keys for the current moment, by how much the lighting covers.
     private func applyLighting() {
         let mode = style.lighting
-        guard mode != .off, bounds.width > 0 else { return }
-        let base = UIColor(red: CGFloat(style[.rgbRed]) / 255, green: CGFloat(style[.rgbGreen]) / 255,
-                           blue: CGFloat(style[.rgbBlue]) / 255, alpha: 1)
-        let t = (CACurrentMediaTime() - lightingStart) * style[.rgbSpeed]
+        guard mode != .off, bounds.width > 0 else {
+            if rows.first?.first?.lit != nil {
+                for row in rows { for key in row { key.lit = nil } }
+            }
+            return
+        }
+        let cover = style.lightingCover
+        let base = Self.lightBase(style)
+        let t = CACurrentMediaTime() * style[.rgbSpeed]
+        let outline = CGFloat(style[.outlineWidth])
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for row in rows {
             for key in row {
                 let x = Double(key.view.frame.midX / bounds.width)
                 let y = Double(key.view.frame.midY / max(bounds.height, 1))
-                let color: UIColor
-                switch mode {
-                case .off:
-                    continue
-                case .solid:
-                    color = base
-                case .breathe:
-                    color = base.withAlphaComponent(CGFloat(0.35 + 0.65 * (0.5 + 0.5 * sin(t * 2))))
-                case .cycle:
-                    color = UIColor(hue: CGFloat((t * 0.12).truncatingRemainder(dividingBy: 1)),
-                                    saturation: 1, brightness: 1, alpha: 1)
-                case .wave:
-                    color = UIColor(hue: CGFloat((x - t * 0.25).truncatingRemainder(dividingBy: 1) + 1)
-                                        .truncatingRemainder(dividingBy: 1),
-                                    saturation: 1, brightness: 1, alpha: 1)
-                case .fluid:
-                    // Two slow waves crossing, so the colour drifts rather than marches.
-                    let flow = 0.5 + 0.25 * sin(x * 4 + t * 0.9) + 0.25 * sin(y * 3 - t * 0.6 + x * 2)
-                    color = UIColor(hue: CGFloat((flow + t * 0.05).truncatingRemainder(dividingBy: 1)),
-                                    saturation: 0.9, brightness: 1, alpha: 1)
-                }
+                let color = Self.lightColor(mode, base: base, t: t, x: x, y: y)
                 let prominent = key.action == .enter && returnProminent
-                key.label.textColor = color
-                key.icon.tintColor = prominent ? .white : color
-                key.hint?.textColor = color.withAlphaComponent(0.6)
-                key.view.layer.borderColor = color.cgColor
-                key.view.layer.borderWidth = max(CGFloat(style[.outlineWidth]), 1.2)
+                let held = active.values.contains { $0 === key }
+                switch cover {
+                case .letters:
+                    key.lit = nil
+                    key.label.textColor = color
+                    key.icon.tintColor = prominent ? .white : color
+                    key.hint?.textColor = color.withAlphaComponent(0.6)
+                    key.view.layer.borderColor = color.cgColor
+                    key.view.layer.borderWidth = max(outline, 1.2)
+                case .keys:
+                    // Each key glows in its colour; dark letters read on the bright fill.
+                    key.lit = color
+                    if !held && !prominent { key.view.backgroundColor = color }
+                    key.label.textColor = .black
+                    key.icon.tintColor = prominent ? .white : .black
+                    key.hint?.textColor = UIColor.black.withAlphaComponent(0.55)
+                    key.view.layer.borderWidth = outline
+                case .everything:
+                    // The whole keyboard is lit from behind; keys are smoked glass over it.
+                    let glass = UIColor.black.withAlphaComponent(0.32)
+                    key.lit = glass
+                    if !held && !prominent { key.view.backgroundColor = glass }
+                    key.label.textColor = .white
+                    key.icon.tintColor = .white
+                    key.hint?.textColor = UIColor.white.withAlphaComponent(0.65)
+                    key.view.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+                    key.view.layer.borderWidth = max(outline, 0.5)
+                }
             }
         }
         CATransaction.commit()
@@ -1009,5 +1049,77 @@ enum PresetPhoto {
         keys.removeFromSuperview()
         cache.setObject(image, forKey: name)
         return image
+    }
+}
+
+/// Lighting behind the whole keyboard: a colour or a moving rainbow that fills
+/// everything, with the keys and the top bar sitting on top of it.
+final class LightingBackdrop: UIView {
+    var style = KeyboardStyle() {
+        didSet {
+            guard oldValue != style else { return }
+            refresh()
+        }
+    }
+    private var clock: CADisplayLink?
+
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradient: CAGradientLayer? { layer as? CAGradientLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        refresh()
+    }
+
+    private var isOn: Bool {
+        style.lighting != .off && style.lightingCover == .everything
+    }
+
+    private func refresh() {
+        isHidden = !isOn
+        let wanted = isOn && style.lighting.isMoving && window != nil
+        if wanted && clock == nil {
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.preferredFramesPerSecond = 20
+            link.add(to: .main, forMode: .common)
+            clock = link
+        } else if !wanted, let link = clock {
+            link.invalidate()
+            clock = nil
+        }
+        tick()
+    }
+
+    @objc private func tick() {
+        guard isOn, let gradient = gradient else { return }
+        let mode = style.lighting
+        let base = TypingView.lightBase(style)
+        let t = CACurrentMediaTime() * style[.rgbSpeed]
+        // Seven colour stops across the keyboard, each taken from the same lighting rule the keys use.
+        let stops = (0...6).map { Double($0) / 6 }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.colors = stops.map { TypingView.lightColor(mode, base: base, t: t, x: $0, y: $0).cgColor }
+        if mode == .fluid {
+            // The direction of the gradient turns slowly, which gives the flowing look.
+            let angle = t * 0.35
+            gradient.startPoint = CGPoint(x: 0.5 - 0.5 * cos(angle), y: 0.5 - 0.5 * sin(angle))
+            gradient.endPoint = CGPoint(x: 0.5 + 0.5 * cos(angle), y: 0.5 + 0.5 * sin(angle))
+        } else {
+            gradient.startPoint = CGPoint(x: 0, y: 0.5)
+            gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        }
+        CATransaction.commit()
     }
 }

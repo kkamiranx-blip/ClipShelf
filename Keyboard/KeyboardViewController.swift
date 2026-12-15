@@ -127,6 +127,7 @@ final class KeyboardViewController: UIInputViewController {
     private let emojiStack = UIStackView()
     /// Darkens the system backdrop. It fades out at the top and bottom so no edge shows.
     private let shade = CAGradientLayer()
+    private let backdrop = LightingBackdrop()
     private let clipsButton = UIButton(type: .system)
     private let typingView = TypingView()
 
@@ -319,6 +320,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func updateShade() {
+        backdrop.style = style
         let strength = Float(style[.backgroundStrength])
         if let custom = style[.background].flatMap({ UIColor(hex: $0) }) {
             shade.colors = [custom.cgColor, custom.cgColor, custom.withAlphaComponent(0).cgColor]
@@ -528,6 +530,14 @@ final class KeyboardViewController: UIInputViewController {
         shade.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         shade.masksToBounds = true
         root.layer.insertSublayer(shade, at: 0)
+        // Whole-keyboard RGB lighting sits above the shade and below everything else.
+        backdrop.frame = root.bounds
+        backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        backdrop.layer.cornerRadius = 27
+        backdrop.layer.cornerCurve = .continuous
+        backdrop.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        backdrop.layer.masksToBounds = true
+        root.addSubview(backdrop)
         updateShade()
         for page in [typingPage, clipsPage] {
             page.translatesAutoresizingMaskIntoConstraints = false
@@ -1170,6 +1180,13 @@ final class KeyboardViewController: UIInputViewController {
                 saveStyle()
             }
         })
+        let cover = UIMenu(title: "RGB Covers", image: UIImage(systemName: "square.on.square"),
+                           options: .singleSelection, children: KeyboardStyle.LightingCover.allCases.map { mode in
+            UIAction(title: mode.title, state: style.lightingCover == mode ? .on : .off) { [weak self] _ in
+                self?.style.lightingCover = mode
+                saveStyle()
+            }
+        })
         let split = UIMenu(title: "Split Keyboard", image: UIImage(systemName: "rectangle.split.2x1"),
                            options: .singleSelection, children: KeyboardStyle.Split.allCases.map { mode in
             UIAction(title: mode.title, state: style.split == mode ? .on : .off) { [weak self] _ in
@@ -1186,6 +1203,7 @@ final class KeyboardViewController: UIInputViewController {
                 self?.openAdjust()
             },
             lighting,
+            cover,
             split,
             bottomRow,
             UIAction(title: arabicOn ? "Switch to English" : "Switch to Arabic",

@@ -19,6 +19,19 @@ private struct KeyboardPreview: UIViewRepresentable {
     }
 }
 
+/// The whole-keyboard RGB lighting, shown behind the preview.
+private struct LightingPreview: UIViewRepresentable {
+    let style: KeyboardStyle
+
+    func makeUIView(context: Context) -> LightingBackdrop {
+        LightingBackdrop()
+    }
+
+    func updateUIView(_ view: LightingBackdrop, context: Context) {
+        view.style = style
+    }
+}
+
 /// Sliders and colour pickers for the keyboard's sizes and colours.
 /// The keyboard reads the same file, so it picks the changes up the next time it opens.
 struct KeyboardLookView: View {
@@ -50,6 +63,7 @@ struct KeyboardLookView: View {
                     ZStack {
                         Color(white: 0.17)
                         previewBackground
+                        LightingPreview(style: style)
                     }
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -121,6 +135,15 @@ struct KeyboardLookView: View {
                         }
                     )) {
                         ForEach(KeyboardStyle.Lighting.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("RGB Covers", selection: Binding(
+                        get: { style.lightingCover },
+                        set: {
+                            style.lightingCover = $0
+                            save()
+                        }
+                    )) {
+                        ForEach(KeyboardStyle.LightingCover.allCases) { Text($0.title).tag($0) }
                     }
                     Picker("Split Keyboard", selection: Binding(
                         get: { style.split },
