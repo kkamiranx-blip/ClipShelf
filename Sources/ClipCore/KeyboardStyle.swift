@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import Foundation
 
 /// The user's own sizes and colours for the keyboard. Kept beside the clip log,
@@ -13,6 +14,7 @@ struct KeyboardStyle: Codable, Equatable {
         case letterSize, capsSize, hintSize
         case sideMargin, topInset, bottomInset
         case outlineWidth, keyOpacity, backgroundStrength
+        case rgbRed, rgbGreen, rgbBlue, rgbSpeed, splitGap
 
         var id: String { rawValue }
 
@@ -31,6 +33,11 @@ struct KeyboardStyle: Codable, Equatable {
             case .outlineWidth: return "Key Outline"
             case .keyOpacity: return "Key Opacity"
             case .backgroundStrength: return "Background Strength"
+            case .rgbRed: return "RGB Red"
+            case .rgbGreen: return "RGB Green"
+            case .rgbBlue: return "RGB Blue"
+            case .rgbSpeed: return "RGB Speed"
+            case .splitGap: return "Split Gap"
             }
         }
 
@@ -47,6 +54,9 @@ struct KeyboardStyle: Codable, Equatable {
             case .outlineWidth: return 0...4
             case .keyOpacity: return 0.05...1
             case .backgroundStrength: return 0...1
+            case .rgbRed, .rgbGreen, .rgbBlue: return 0...255
+            case .rgbSpeed: return 0.1...4
+            case .splitGap: return 20...360
             }
         }
 
@@ -64,6 +74,11 @@ struct KeyboardStyle: Codable, Equatable {
             case .outlineWidth: return 0
             case .keyOpacity: return 1
             case .backgroundStrength: return 0.56
+            case .rgbRed: return 0
+            case .rgbGreen: return 200
+            case .rgbBlue: return 255
+            case .rgbSpeed: return 1
+            case .splitGap: return 90
             }
         }
 
@@ -72,6 +87,8 @@ struct KeyboardStyle: Codable, Equatable {
             switch self {
             case .keyOpacity, .backgroundStrength: return 0.01
             case .outlineWidth: return 0.25
+            case .rgbRed, .rgbGreen, .rgbBlue, .splitGap: return 1
+            case .rgbSpeed: return 0.1
             default: return 0.5
             }
         }
@@ -123,6 +140,51 @@ struct KeyboardStyle: Codable, Equatable {
     var bottomKeys: String {
         get { colours["bottomKeys"] ?? "@?." }
         set { colours["bottomKeys"] = String(newValue.filter { !$0.isWhitespace }.prefix(4)) }
+    }
+
+    /// Key lighting: the letters and key outlines take on a colour that can move.
+    enum Lighting: String, CaseIterable, Identifiable {
+        case off, solid, breathe, cycle, wave, fluid
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .off: return "Off"
+            case .solid: return "Solid (Your RGB)"
+            case .breathe: return "Breathing (Your RGB)"
+            case .cycle: return "Colour Cycle"
+            case .wave: return "Rainbow Wave"
+            case .fluid: return "Fluid"
+            }
+        }
+
+        var isMoving: Bool { self != .off && self != .solid }
+    }
+
+    /// Splitting the keys into a left and a right half.
+    enum Split: String, CaseIterable, Identifiable {
+        case off, landscape, always
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .off: return "Off"
+            case .landscape: return "In Landscape"
+            case .always: return "Always"
+            }
+        }
+    }
+
+    var lighting: Lighting {
+        get { Lighting(rawValue: colours["lighting"] ?? "") ?? .off }
+        set { colours["lighting"] = newValue.rawValue }
+    }
+
+    var split: Split {
+        get { Split(rawValue: colours["split"] ?? "") ?? .off }
+        set { colours["split"] = newValue.rawValue }
     }
 
     static func load(from directory: URL) -> KeyboardStyle {

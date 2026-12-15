@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import Foundation
 
 /// One logged copy.

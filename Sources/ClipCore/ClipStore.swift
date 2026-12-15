@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import Foundation
 
 /// Reads and writes the log as one JSON file. The app and the keyboard each

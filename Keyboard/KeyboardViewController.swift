@@ -1,6 +1,7 @@
+// Custom KB. Author: Kamal Ahmed.
 import UIKit
 
-/// The ClipShelf keyboard: a full typing keyboard in the iOS 26 style, with a
+/// The Custom KB keyboard: a full typing keyboard in the iOS 26 style, with a
 /// toolbar above the keys (menu, word suggestions, Paste, clipboard) and a
 /// clipboard panel that takes the place of the keys.
 ///
@@ -77,6 +78,11 @@ final class KeyboardViewController: UIInputViewController {
         get { defaults.object(forKey: "haptics") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "haptics") }
     }
+    /// Off means nothing copied is read or kept.
+    private var loggingOn: Bool {
+        get { defaults.object(forKey: "clipLogging") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "clipLogging") }
+    }
     private var arabicOn: Bool {
         get { defaults.bool(forKey: "arabic") }
         set { defaults.set(newValue, forKey: "arabic") }
@@ -129,7 +135,7 @@ final class KeyboardViewController: UIInputViewController {
     private let tabControl = UISegmentedControl(items: ["All", "Favorites", "Snippets"])
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let accessNote = UILabel()
-    private static let accessText = "Logging is off. Turn on Allow Full Access for ClipShelf in Settings."
+    private static let accessText = "Logging is off. Turn on Allow Full Access for Custom KB in Settings."
 
     private var heightConstraint: NSLayoutConstraint?
     private var toolbarHeightConstraints: [NSLayoutConstraint] = []
@@ -368,7 +374,7 @@ final class KeyboardViewController: UIInputViewController {
     /// clipboard needs Full Access; `changeCount` is checked first so the
     /// contents are only read when there is something new.
     private func captureIfNeeded() {
-        guard hasFullAccess else { return }
+        guard hasFullAccess, loggingOn else { return }
         let pasteboard = UIPasteboard.general
         let changeCount = pasteboard.changeCount
         guard changeCount != lastPolledChangeCount else { return }
@@ -478,7 +484,7 @@ final class KeyboardViewController: UIInputViewController {
             config.text = "No Clips Yet"
             config.secondaryText = hasFullAccess
                 ? "Anything you copy shows up here."
-                : "Turn on Allow Full Access for ClipShelf in Settings › General › Keyboard › Keyboards."
+                : "Turn on Allow Full Access for Custom KB in Settings › General › Keyboard › Keyboards."
         }
         tableView.backgroundView = UIContentUnavailableView(configuration: config)
     }
@@ -1129,6 +1135,7 @@ final class KeyboardViewController: UIInputViewController {
             toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
             toggle("Key Symbols", "character.textbox", hintsOn) { $0.hintsOn = $1 },
             toggle("Recent Emoji", "clock", recentEmojiOn) { $0.recentEmojiOn = $1 },
+            toggle("Clipboard Logging", "list.clipboard", loggingOn) { $0.loggingOn = $1 },
             toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },
             toggle("Key Clicks", "speaker.wave.2", clicksOn) { $0.clicksOn = $1 },
             toggle("Haptic Feedback", "hand.tap", hapticsOn) { $0.hapticsOn = $1 },
@@ -1152,6 +1159,25 @@ final class KeyboardViewController: UIInputViewController {
         }
         let bottomRow = UIMenu(title: "Bottom Row Keys", image: UIImage(systemName: "keyboard.badge.ellipsis"),
                                children: rowActions)
+        func saveStyle() {
+            style.save(to: location.directory)
+            applySettings()
+        }
+        let lighting = UIMenu(title: "RGB Lighting", image: UIImage(systemName: "light.max"),
+                              options: .singleSelection, children: KeyboardStyle.Lighting.allCases.map { mode in
+            UIAction(title: mode.title, state: style.lighting == mode ? .on : .off) { [weak self] _ in
+                self?.style.lighting = mode
+                saveStyle()
+            }
+        })
+        let split = UIMenu(title: "Split Keyboard", image: UIImage(systemName: "rectangle.split.2x1"),
+                           options: .singleSelection, children: KeyboardStyle.Split.allCases.map { mode in
+            UIAction(title: mode.title, state: style.split == mode ? .on : .off) { [weak self] _ in
+                self?.style.split = mode
+                saveStyle()
+            }
+        })
+        let credit = UIAction(title: "\(Authorship.appName) · \(Authorship.line)", attributes: .disabled) { _ in }
         let look = UIMenu(options: .displayInline, children: [
             UIAction(title: "Preset Gallery", image: UIImage(systemName: "square.grid.2x2")) { [weak self] _ in
                 self?.openPresetGallery()
@@ -1159,13 +1185,15 @@ final class KeyboardViewController: UIInputViewController {
             UIAction(title: "Adjust Sizes and Colours", image: UIImage(systemName: "slider.horizontal.3")) { [weak self] _ in
                 self?.openAdjust()
             },
+            lighting,
+            split,
             bottomRow,
             UIAction(title: arabicOn ? "Switch to English" : "Switch to Arabic",
                      image: UIImage(systemName: "character.bubble")) { [weak self] _ in
                 self?.typingToggleLanguage()
             },
         ])
-        return UIMenu(children: [open, look, options])
+        return UIMenu(children: [open, look, options, UIMenu(options: .displayInline, children: [credit])])
     }
 
     // MARK: Switching between keys and clips
@@ -1493,8 +1521,6 @@ final class KeyboardViewController: UIInputViewController {
         guard sender.tag < suggestions.count else { return }
         switch suggestions[sender.tag] {
         case .keep(let word):
-            // Keeping a word teaches it, so it is never corrected again.
-            UITextChecker.learnWord(word)
             replaceCurrentWord(with: word)
             insertPlain(" ")
         case .word(let word, _):

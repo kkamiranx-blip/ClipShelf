@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import UIKit
 
 /// A grid of keyboard pictures, one for each preset, shown in place of the keys.

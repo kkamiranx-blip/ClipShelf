@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import SwiftUI
 import UIKit
 
@@ -47,7 +48,7 @@ final class HistoryModel: ObservableObject {
     }
 
     /// Reloads from disk and, if enabled, logs whatever is on the clipboard.
-    /// iOS may ask "Allow Paste" here unless Settings › ClipShelf ›
+    /// iOS may ask "Allow Paste" here unless Settings › Custom KB ›
     /// Paste from Other Apps is set to Allow.
     func refresh() {
         let saved = store.load()

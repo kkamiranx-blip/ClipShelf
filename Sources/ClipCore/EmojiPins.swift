@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import Foundation
 
 /// The user's fixed emoji for the keyboard's emoji bar. Kept beside the clip log,

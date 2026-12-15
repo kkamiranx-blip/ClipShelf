@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import Foundation
 
 /// Ready-made looks for the keyboard. These are this app's own approximations of
@@ -41,7 +42,7 @@ struct KeyboardPreset: Identifiable {
                              "Jewel Tones", "Colourful", "Retro", "Shapes", "Sizes"]
 
     static let all: [KeyboardPreset] = [
-        make("System", "ClipShelf Default", nil, nil, nil,
+        make("System", "Custom KB Default", nil, nil, nil,
              [.keyHeight: 44, .keyGap: 4.5, .rowGap: 6, .letterSize: 25, .capsSize: 25]),
         make("System", "Apple Spacing", nil, nil, nil,
              [.keyHeight: 45, .keyGap: 6, .rowGap: 11, .backgroundStrength: 0]),

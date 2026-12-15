@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import SwiftUI
 import UIKit
 
@@ -28,7 +29,7 @@ struct HistoryView: View {
                     list
                 }
             }
-            .navigationTitle(model.history.items.isEmpty ? "ClipShelf" : "ClipShelf · \(model.history.items.count)")
+            .navigationTitle(model.history.items.isEmpty ? "Custom KB" : "Custom KB · \(model.history.items.count)")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -60,6 +61,14 @@ struct HistoryView: View {
                     .environmentObject(model)
             }
             .overlay(alignment: .bottom) { toastView }
+            .safeAreaInset(edge: .bottom) {
+                Text(Authorship.line)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(.bar)
+            }
             .onAppear {
                 model.refresh()
                 results = model.history.search(query)
@@ -178,7 +187,7 @@ struct HistoryView: View {
                     .foregroundStyle(.secondary)
                 Text("Nothing logged yet")
                     .font(.title2.bold())
-                Text("ClipShelf logs what you copy whenever its keyboard or this app is open. Set the keyboard up once:")
+                Text("Custom KB logs what you copy whenever its keyboard or this app is open. Set the keyboard up once:")
                     .foregroundStyle(.secondary)
                 SetupSteps()
                 Button("Open Settings") { openSystemSettings() }
@@ -211,10 +220,10 @@ struct HistoryView: View {
 
 struct SetupSteps: View {
     private let steps = [
-        "Settings › General › Keyboard › Keyboards › Add New Keyboard › ClipShelf.",
-        "Tap ClipShelf in that list and turn on Allow Full Access. iOS requires it before a keyboard may read the clipboard. ClipShelf has no network code; the log stays on this iPhone.",
-        "Settings › ClipShelf › Paste from Other Apps › Allow, so opening this app can log without asking each time.",
-        "In any app, hold the globe key and choose ClipShelf. Tap a clip to type it in.",
+        "Settings › General › Keyboard › Keyboards › Add New Keyboard › Custom KB.",
+        "Tap Custom KB in that list and turn on Allow Full Access. iOS requires it before a keyboard may read the clipboard. Custom KB has no network code; the log stays on this iPhone.",
+        "Settings › Custom KB › Paste from Other Apps › Allow, so opening this app can log without asking each time.",
+        "In any app, hold the globe key and choose Custom KB. Tap a clip to type it in.",
     ]
 
     var body: some View {

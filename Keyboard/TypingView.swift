@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import AudioToolbox
 import UIKit
 
@@ -91,6 +92,7 @@ final class TypingView: UIView {
         didSet {
             guard oldValue != style else { return }
             if oldValue.bottomKeys != style.bottomKeys || batching { return rebuild() }
+            updateLightingClock()
             restyle()
             refreshLabels()
             setNeedsLayout()
@@ -404,6 +406,7 @@ final class TypingView: UIView {
             }
         }
         spaceTag.textColor = text.withAlphaComponent(0.6)
+        applyLighting()
         globeButton.backgroundColor = Self.specialColor
     }
 
@@ -458,6 +461,88 @@ final class TypingView: UIView {
         }
     }
 
+    // MARK: RGB lighting
+
+    private var lightingClock: CADisplayLink?
+    private var lightingStart = CACurrentMediaTime()
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateLightingClock()
+    }
+
+    /// The clock runs only while moving lighting is on and the keys are on screen.
+    private func updateLightingClock() {
+        let wanted = style.lighting.isMoving && window != nil
+        if wanted && lightingClock == nil {
+            let clock = CADisplayLink(target: self, selector: #selector(lightingTick))
+            clock.preferredFramesPerSecond = 20
+            clock.add(to: .main, forMode: .common)
+            lightingClock = clock
+        } else if !wanted, let clock = lightingClock {
+            clock.invalidate()
+            lightingClock = nil
+        }
+    }
+
+    @objc private func lightingTick() {
+        applyLighting()
+    }
+
+    /// Colours the letters and key outlines for the current moment.
+    private func applyLighting() {
+        let mode = style.lighting
+        guard mode != .off, bounds.width > 0 else { return }
+        let base = UIColor(red: CGFloat(style[.rgbRed]) / 255, green: CGFloat(style[.rgbGreen]) / 255,
+                           blue: CGFloat(style[.rgbBlue]) / 255, alpha: 1)
+        let t = (CACurrentMediaTime() - lightingStart) * style[.rgbSpeed]
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for row in rows {
+            for key in row {
+                let x = Double(key.view.frame.midX / bounds.width)
+                let y = Double(key.view.frame.midY / max(bounds.height, 1))
+                let color: UIColor
+                switch mode {
+                case .off:
+                    continue
+                case .solid:
+                    color = base
+                case .breathe:
+                    color = base.withAlphaComponent(CGFloat(0.35 + 0.65 * (0.5 + 0.5 * sin(t * 2))))
+                case .cycle:
+                    color = UIColor(hue: CGFloat((t * 0.12).truncatingRemainder(dividingBy: 1)),
+                                    saturation: 1, brightness: 1, alpha: 1)
+                case .wave:
+                    color = UIColor(hue: CGFloat((x - t * 0.25).truncatingRemainder(dividingBy: 1) + 1)
+                                        .truncatingRemainder(dividingBy: 1),
+                                    saturation: 1, brightness: 1, alpha: 1)
+                case .fluid:
+                    // Two slow waves crossing, so the colour drifts rather than marches.
+                    let flow = 0.5 + 0.25 * sin(x * 4 + t * 0.9) + 0.25 * sin(y * 3 - t * 0.6 + x * 2)
+                    color = UIColor(hue: CGFloat((flow + t * 0.05).truncatingRemainder(dividingBy: 1)),
+                                    saturation: 0.9, brightness: 1, alpha: 1)
+                }
+                let prominent = key.action == .enter && returnProminent
+                key.label.textColor = color
+                key.icon.tintColor = prominent ? .white : color
+                key.hint?.textColor = color.withAlphaComponent(0.6)
+                key.view.layer.borderColor = color.cgColor
+                key.view.layer.borderWidth = max(CGFloat(style[.outlineWidth]), 1.2)
+            }
+        }
+        CATransaction.commit()
+    }
+
+    /// Whether the keys are split into two halves right now.
+    private var isSplit: Bool {
+        switch style.split {
+        case .off: return false
+        case .always: return true
+        case .landscape: return bounds.width > 500
+        }
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         restyle()
@@ -474,7 +559,10 @@ final class TypingView: UIView {
         // Five rows means the top one is digits, which is drawn a little shorter.
         let weights: [CGFloat] = rows.indices.map { $0 == 0 && rows.count == 5 ? Self.numberRowWeight : 1 }
         let unitHeight = bounds.height / weights.reduce(0, +)
-        let unit = (bounds.width - sideMargin * 2) / 10
+        // A split takes its gap out of the middle; keys right of centre move over by it.
+        let gap = isSplit ? min(CGFloat(style[.splitGap]), bounds.width * 0.45) : 0
+        let centre = (bounds.width - gap) / 2
+        let unit = (bounds.width - gap - sideMargin * 2) / 10
         let trim = unit * 0.2
         rowBottoms = []
         var y: CGFloat = 0
@@ -489,6 +577,13 @@ final class TypingView: UIView {
             for (i, key) in row.enumerated() {
                 let width = key.units * unit
                 key.cell = CGRect(x: x, y: y, width: width, height: rowHeight)
+                if gap > 0 {
+                    if key.action == .space, key.cell.minX < centre, key.cell.maxX > centre {
+                        key.cell.size.width += gap          // the space bar bridges the gap
+                    } else if key.cell.midX > centre + 0.5 {
+                        key.cell.origin.x += gap
+                    }
+                }
                 var frame = key.cell.insetBy(dx: keyGap, dy: insetY)
                 // Shift and delete are drawn narrower than their touch area, leaving a gap to the letters.
                 if !isBottom && arabic && page == .letters {

@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import SwiftUI
 import UIKit
 
@@ -26,6 +27,32 @@ struct SettingsView: View {
                     Text("History")
                 } footer: {
                     Text("Pinned clips are never removed. \(model.history.items.count) stored now.")
+                }
+
+                Section {
+                    NavigationLink("Features") {
+                        List {
+                            Section {
+                                ForEach(Authorship.features, id: \.title) { feature in
+                                    Label {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(feature.title).font(.headline)
+                                            Text(feature.detail).font(.subheadline).foregroundStyle(.secondary)
+                                        }
+                                    } icon: {
+                                        Image(systemName: feature.symbol)
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            } footer: {
+                                Text(Authorship.line)
+                            }
+                        }
+                        .navigationTitle("\(Authorship.appName) Features")
+                        .navigationBarTitleDisplayMode(.inline)
+                    }
+                } footer: {
+                    Text("\(Authorship.appName). \(Authorship.line)")
                 }
 
                 Section {
@@ -69,15 +96,15 @@ struct SettingsView: View {
                     if model.location.isShared {
                         Text("Clips logged in either place show up in both.")
                     } else {
-                        Text("Your installer did not give ClipShelf a shared App Group, so the keyboard keeps its own log and this app keeps another. The keyboard still logs and pastes normally. Reinstalling with App Groups kept enabled in the installer fixes this.")
+                        Text("Your installer did not give Custom KB a shared App Group, so the keyboard keeps its own log and this app keeps another. The keyboard still logs and pastes normally. Reinstalling with App Groups kept enabled in the installer fixes this.")
                     }
                 }
 
                 Section {
-                    Text("iOS only lets an app read the clipboard while that app, or its keyboard, is on screen. ClipShelf cannot log copies in the background, and it cannot change Apple's keyboard. Text and links are logged; images are not.")
+                    Text("iOS only lets an app read the clipboard while that app, or its keyboard, is on screen. Custom KB cannot log copies in the background, and it cannot change Apple's keyboard. Text and links are logged; images are not.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Text("Tip: Shortcuts › Open App › ClipShelf, assigned to Back Tap, logs the current clipboard with a double tap.")
+                    Text("Tip: Shortcuts › Open App › Custom KB, assigned to Back Tap, logs the current clipboard with a double tap.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

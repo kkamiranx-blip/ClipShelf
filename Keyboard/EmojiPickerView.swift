@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import UIKit
 
 /// A grid for choosing the fixed emoji of the keyboard's emoji bar.

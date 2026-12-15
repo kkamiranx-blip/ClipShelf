@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import XCTest
 @testable import ClipCore
 
@@ -144,6 +145,13 @@ final class ClipHistoryTests: XCTestCase {
         style[.keyHeight] = 500          // out of range: held at the top of the range
         style[.letterSize] = 27.2        // rounded to the slider step
         XCTAssertEqual(style.bottomKeys, "@?.")
+        XCTAssertEqual(style.lighting, .off)
+        XCTAssertEqual(style.split, .off)
+        style.lighting = .wave
+        style.split = .landscape
+        XCTAssertEqual(style.lighting, .wave)
+        XCTAssertTrue(style.lighting.isMoving)
+        XCTAssertEqual(style.split, .landscape)
         style.bottomKeys = " , . ! ? ; : "     // spaces dropped, held to four keys
         XCTAssertEqual(style.bottomKeys, ",.!?")
         style[.key] = "FF8800"

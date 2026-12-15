@@ -1,15 +1,16 @@
+// Custom KB. Author: Kamal Ahmed.
 import AppIntents
 import UIKit
 
-/// A Shortcuts action: "Log Clipboard to ClipShelf". Bind it to Back Tap or an
+/// A Shortcuts action: "Log Clipboard to Custom KB". Bind it to Back Tap or an
 /// NFC tag to save whatever is on the clipboard at that moment.
 ///
 /// `openAppWhenRun = false` tries to run without surfacing the app. If iOS
 /// refuses the clipboard read off-screen, flip this to true (the app then
 /// opens for a moment and logs on becoming active).
 struct LogClipboardIntent: AppIntent {
-    static var title: LocalizedStringResource = "Log Clipboard to ClipShelf"
-    static var description = IntentDescription("Saves the current clipboard contents to your ClipShelf history.")
+    static var title: LocalizedStringResource = "Log Clipboard to Custom KB"
+    static var description = IntentDescription("Saves the current clipboard contents to your Custom KB history.")
     static var openAppWhenRun: Bool = false
 
     @MainActor
@@ -32,7 +33,7 @@ struct LogClipboardIntent: AppIntent {
             saved = $0.add(text)
             $0.markSeen(changeCount: pasteboard.changeCount)
         }
-        return .result(dialog: saved ? "Logged to ClipShelf." : "Already in ClipShelf.")
+        return .result(dialog: saved ? "Logged to Custom KB." : "Already in Custom KB.")
     }
 }
 

@@ -1,3 +1,4 @@
+// Custom KB. Author: Kamal Ahmed.
 import SwiftUI
 import UIKit
 
@@ -109,6 +110,27 @@ struct KeyboardLookView: View {
                     Text("Bottom row keys")
                 } footer: {
                     Text("Extra keys beside the space bar, such as @ ? and a full stop. Type any characters you want, or clear the field to remove them.")
+                }
+
+                Section("Lighting and layout") {
+                    Picker("RGB Lighting", selection: Binding(
+                        get: { style.lighting },
+                        set: {
+                            style.lighting = $0
+                            save()
+                        }
+                    )) {
+                        ForEach(KeyboardStyle.Lighting.allCases) { Text($0.title).tag($0) }
+                    }
+                    Picker("Split Keyboard", selection: Binding(
+                        get: { style.split },
+                        set: {
+                            style.split = $0
+                            save()
+                        }
+                    )) {
+                        ForEach(KeyboardStyle.Split.allCases) { Text($0.title).tag($0) }
+                    }
                 }
 
                 Section("Sizes and positions") {
