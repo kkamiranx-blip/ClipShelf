@@ -96,8 +96,28 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp ClipShelf.ipa CustomKB.ipa
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest ClipShelf.ipa \
+          gh release create latest CustomKB.ipa \
             --target "$GITHUB_SHA" \
-            --title "ClipShelf (latest build)" \
-            --notes "Unsigned IPA built from $GITHUB_SHA. Install with SideStore or BariStore."
+            --prerelease \
+            --title "Custom KB (latest development build)" \
+            --notes "Unsigned IPA built from $GITHUB_SHA. For the stable version, use the newest numbered release."
+
+      # A numbered release is made once per version in project.yml and never overwritten.
+      - name: Publish the numbered release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION=$(grep -m1 'MARKETING_VERSION:' project.yml | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already published; leaving it alone."
+            exit 0
+          fi
+          gh release create "$TAG" CustomKB.ipa \
+            --target "$GITHUB_SHA" \
+            --latest \
+            --title "Custom KB $VERSION" \
+            --notes-file RELEASE_NOTES.md
