@@ -113,6 +113,10 @@ final class TypingView: UIView {
     var showsHints = true {
         didSet { if oldValue != showsHints { rebuild() } }
     }
+    /// The EN / ع key on the bottom row. The language can still be switched from the menu.
+    var showsLanguageKey = true {
+        didSet { if oldValue != showsLanguageKey { rebuild() } }
+    }
     var clicksOn = true
 
     private var page = Page.letters
@@ -317,13 +321,14 @@ final class TypingView: UIView {
         let language = Key(.language, units: roomy ? 1.1 : 0.9)
         let emoji = Key(.emoji, units: roomy ? 1.1 : 0.9)
         let enter = Key(.enter, units: roomy ? 2.2 : 1.5)
-        let used = modeKey.units + language.units + emoji.units + enter.units
+        let languageKeys = showsLanguageKey ? [language] : []
+        let used = modeKey.units + (showsLanguageKey ? language.units : 0) + emoji.units + enter.units
             + extras.reduce(0) { $0 + $1.units } + (showsGlobe ? 1.25 : 0)
         let space = Key(.space, units: 10 - used)
         // In English the first extra key sits left of the space bar and the rest to its right.
         let leading = arabic ? [] : Array(extras.prefix(1))
         let trailing = arabic ? extras : Array(extras.dropFirst())
-        let bottom = [modeKey, language, emoji] + leading + [space] + trailing + [enter]
+        let bottom = [modeKey] + languageKeys + [emoji] + leading + [space] + trailing + [enter]
         return middle + [bottom]
     }
 

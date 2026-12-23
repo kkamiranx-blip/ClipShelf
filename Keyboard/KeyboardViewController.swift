@@ -11,9 +11,9 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: Sizes (points), measured against the iOS 26 keyboard
 
-    private static let topPadding: CGFloat = 1
+    private static let topPadding: CGFloat = 4
     private static let bottomPadding: CGFloat = 2
-    private static let toolbarHeight: CGFloat = 48
+    private static let toolbarHeight: CGFloat = 50
     private static let compactToolbarHeight: CGFloat = 40
     private static let compactRowPitch: CGFloat = 39
 
@@ -89,6 +89,10 @@ final class KeyboardViewController: UIInputViewController {
     }
     /// The user's sizes and colours, shared with the app.
     private var style = KeyboardStyle()
+    private var languageKeyOn: Bool {
+        get { defaults.object(forKey: "languageKey") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "languageKey") }
+    }
     private var hintsOn: Bool {
         get { defaults.object(forKey: "keyHints") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "keyHints") }
@@ -352,6 +356,7 @@ final class KeyboardViewController: UIInputViewController {
             typingView.showsGlobe = needsInputModeSwitchKey
             typingView.showsNumberRow = numberRowOn
             typingView.showsHints = hintsOn
+            typingView.showsLanguageKey = languageKeyOn
             typingView.style = style
             typingView.arabic = arabicOn
         }
@@ -633,8 +638,8 @@ final class KeyboardViewController: UIInputViewController {
             toolbar.addSubview(item)
         }
         for button in [menuButton, emojiButton, pasteButton, clipsButton] {
-            // Pinned near the top edge, so the space sits between the bar and the keys.
-            button.topAnchor.constraint(equalTo: toolbar.topAnchor, constant: 3).isActive = true
+            // Centred in the bar with even space above and below, as in the first builds.
+            button.centerYAnchor.constraint(equalTo: toolbar.centerYAnchor).isActive = true
         }
 
         typingView.delegate = self
@@ -655,8 +660,8 @@ final class KeyboardViewController: UIInputViewController {
             pasteButton.trailingAnchor.constraint(equalTo: clipsButton.leadingAnchor, constant: -6),
             middle.leadingAnchor.constraint(equalTo: emojiButton.trailingAnchor, constant: 6),
             middle.trailingAnchor.constraint(equalTo: pasteButton.leadingAnchor, constant: -6),
-            middle.centerYAnchor.constraint(equalTo: menuButton.centerYAnchor),
-            middle.heightAnchor.constraint(equalToConstant: 42),
+            middle.topAnchor.constraint(equalTo: toolbar.topAnchor),
+            middle.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor),
             typingView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
             typingView.leadingAnchor.constraint(equalTo: typingPage.leadingAnchor),
             typingView.trailingAnchor.constraint(equalTo: typingPage.trailingAnchor),
@@ -725,7 +730,7 @@ final class KeyboardViewController: UIInputViewController {
             adjustBar.trailingAnchor.constraint(equalTo: toolbarView.trailingAnchor),
             row.leadingAnchor.constraint(equalTo: adjustBar.leadingAnchor, constant: 8),
             row.trailingAnchor.constraint(equalTo: adjustBar.trailingAnchor, constant: -10),
-            row.topAnchor.constraint(equalTo: adjustBar.topAnchor, constant: 3),
+            row.centerYAnchor.constraint(equalTo: adjustBar.centerYAnchor),
             row.heightAnchor.constraint(equalToConstant: 36),
         ])
     }
@@ -1144,6 +1149,7 @@ final class KeyboardViewController: UIInputViewController {
         let options = UIMenu(title: "Keyboard", image: UIImage(systemName: "keyboard"), children: [
             toggle("Number Row", "textformat.123", numberRowOn) { $0.numberRowOn = $1 },
             toggle("Key Symbols", "character.textbox", hintsOn) { $0.hintsOn = $1 },
+            toggle("Language Key", "globe", languageKeyOn) { $0.languageKeyOn = $1 },
             toggle("Recent Emoji", "clock", recentEmojiOn) { $0.recentEmojiOn = $1 },
             toggle("Clipboard Logging", "list.clipboard", loggingOn) { $0.loggingOn = $1 },
             toggle("Auto-Correction", "textformat.abc.dottedunderline", autocorrectOn) { $0.autocorrectOn = $1 },

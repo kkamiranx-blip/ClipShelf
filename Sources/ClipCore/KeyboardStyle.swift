@@ -69,7 +69,7 @@ struct KeyboardStyle: Codable, Equatable {
             case .letterSize, .capsSize: return 25
             case .hintSize: return 10
             case .sideMargin: return 3
-            case .topInset: return 1
+            case .topInset: return 4
             case .bottomInset: return 2
             case .outlineWidth: return 0
             case .keyOpacity: return 1
