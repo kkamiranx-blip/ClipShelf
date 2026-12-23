@@ -322,13 +322,21 @@ final class TypingView: UIView {
         let emoji = Key(.emoji, units: roomy ? 1.1 : 0.9)
         let enter = Key(.enter, units: roomy ? 2.2 : 1.5)
         let languageKeys = showsLanguageKey ? [language] : []
-        let used = modeKey.units + (showsLanguageKey ? language.units : 0) + emoji.units + enter.units
-            + extras.reduce(0) { $0 + $1.units } + (showsGlobe ? 1.25 : 0)
+        let languageUnits: CGFloat = showsLanguageKey ? language.units : 0
+        let extraUnits: CGFloat = extras.reduce(0) { $0 + $1.units }
+        let globeUnits: CGFloat = showsGlobe ? 1.25 : 0
+        let used: CGFloat = modeKey.units + languageUnits + emoji.units + enter.units + extraUnits + globeUnits
         let space = Key(.space, units: 10 - used)
         // In English the first extra key sits left of the space bar and the rest to its right.
         let leading = arabic ? [] : Array(extras.prefix(1))
         let trailing = arabic ? extras : Array(extras.dropFirst())
-        let bottom = [modeKey] + languageKeys + [emoji] + leading + [space] + trailing + [enter]
+        var bottom: [Key] = [modeKey]
+        bottom.append(contentsOf: languageKeys)
+        bottom.append(emoji)
+        bottom.append(contentsOf: leading)
+        bottom.append(space)
+        bottom.append(contentsOf: trailing)
+        bottom.append(enter)
         return middle + [bottom]
     }
 
